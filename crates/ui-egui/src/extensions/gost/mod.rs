@@ -97,6 +97,38 @@ impl<T: Clone + PartialEq> Editor<T> {
     }
 }
 
+struct SheetFormat {
+    format: String,
+    landscape_allowed: bool,
+}
+
+type SheetFormats = Result<Vec<SheetFormat>, String>;
+
+fn sheet_formats(app: &mut CadApp, ctx: &egui::Context) -> std::sync::Arc<SheetFormats> {
+    const KEY: &str = "gost_sheet_formats";
+    if let Some(formats) = temp::<std::sync::Arc<SheetFormats>>(ctx, KEY) {
+        return formats;
+    }
+    let formats = std::sync::Arc::new(load_sheet_formats(app));
+    set_temp(ctx, KEY, formats.clone());
+    formats
+}
+
+fn load_sheet_formats(app: &mut CadApp) -> SheetFormats {
+    const COMMAND: &str = "gost.sheet.formats";
+    let malformed = || format!("{}: {COMMAND}", crate::tl!("Malformed engine response"));
+    let report = app.run(COMMAND, json!({})).map_err(|e| format!("{COMMAND}: {e}"))?;
+    let rows = report["formats"].as_array().filter(|rows| !rows.is_empty()).ok_or_else(malformed)?;
+    rows.iter()
+        .map(|row| {
+            Ok(SheetFormat {
+                format: row["format"].as_str().filter(|s| !s.is_empty()).ok_or_else(malformed)?.to_owned(),
+                landscape_allowed: row["landscape_allowed"].as_bool().ok_or_else(malformed)?,
+            })
+        })
+        .collect()
+}
+
 #[derive(Clone)]
 struct State {
     uid: u64,
@@ -218,6 +250,7 @@ fn dialog(app: &mut CadApp, ctx: &egui::Context, name: &str, open: &mut bool) ->
     }
     let mut action = None;
     let mut close = false;
+    let mut report_path = temp::<String>(ctx, "gost_report_path").unwrap_or_else(|| "gost-check.json".into());
     if name == "gostcheck" && st.result.is_none() && st.error.is_none() {
         action = Some(("gost.check", json!({})));
     }
@@ -245,26 +278,38 @@ fn dialog(app: &mut CadApp, ctx: &egui::Context, name: &str, open: &mut bool) ->
                     action = Some(("gost.setup", json!({"font": st.font.trim(), "scale": st.scale})));
                 }
             } else if name == "gostsheet" {
+                let formats = sheet_formats(app, ctx);
                 egui::Grid::new("gost_sheet_options").num_columns(2).show(ui, |ui| {
                     let l = ui.label(crate::tl!("Layout name"));
                     ui.text_edit_singleline(&mut st.layout).labelled_by(l.id);
                     ui.end_row();
                     let l = ui.label(crate::tl!("Paper format"));
-                    craft_ui::ComboBox::from_id_salt("gost_paper")
-                        .selected_text(&st.format)
-                        .show_ui(ui, |ui| {
-                            for f in ["A4", "A3", "A2", "A1", "A0"] {
-                                ui.selectable_value(&mut st.format, f.into(), f);
-                            }
-                        })
-                        .response
-                        .labelled_by(l.id);
+                    ui.add_enabled_ui(formats.is_ok(), |ui| {
+                        craft_ui::ComboBox::from_id_salt("gost_paper")
+                            .selected_text(&st.format)
+                            .show_ui(ui, |ui| {
+                                if let Ok(formats) = formats.as_ref() {
+                                    for f in formats {
+                                        if ui.selectable_label(st.format == f.format, &f.format).clicked() {
+                                            st.format.clone_from(&f.format);
+                                        }
+                                    }
+                                }
+                            })
+                            .response
+                            .labelled_by(l.id);
+                    });
                     ui.end_row();
                 });
+                if let Err(e) = formats.as_ref() {
+                    ui.colored_label(ui.visuals().error_fg_color, e);
+                }
                 if st.format == "A4" {
                     st.landscape = false;
                 }
-                ui.add_enabled_ui(st.format != "A4", |ui| {
+                let landscape_allowed = st.format != "A4"
+                    && formats.as_ref().as_ref().is_ok_and(|formats| formats.iter().any(|f| f.format == st.format && f.landscape_allowed));
+                ui.add_enabled_ui(landscape_allowed, |ui| {
                     ui.checkbox(&mut st.landscape, crate::tl!("Landscape"));
                 });
                 ui.checkbox(&mut st.automatic, crate::tl!("Automatic drawing-book sheet"));
@@ -291,12 +336,26 @@ fn dialog(app: &mut CadApp, ctx: &egui::Context, name: &str, open: &mut bool) ->
                     }
                 });
                 ui.label(crate::tl!("Empty approval and signature fields remain empty. Edit block attributes for additional fields."));
-                if ui.add_enabled(!st.automatic || st.automatic_continuation.is_some(), egui::Button::new(crate::tl!("Create GOST Sheet"))).clicked()
+                if ui
+                    .add_enabled(
+                        formats.is_ok() && (!st.automatic || st.automatic_continuation.is_some()),
+                        egui::Button::new(crate::tl!("Create GOST Sheet")),
+                    )
+                    .clicked()
                 {
                     action = Some(("gost.sheet", sheet_params(&st, continuation)));
                 }
             } else if ui.button(crate::tl!("Run GOST Check")).clicked() {
                 action = Some(("gost.check", json!({})));
+            }
+            if name == "gostcheck" {
+                ui.horizontal(|ui| {
+                    ui.label(crate::tl!("Report file"));
+                    ui.text_edit_singleline(&mut report_path);
+                    if ui.button(crate::tl!("Export JSON report")).clicked() {
+                        action = Some(("gost.check.export", json!({"path":report_path})));
+                    }
+                });
             }
             if let Some(e) = &st.error {
                 ui.colored_label(egui::Color32::from_rgb(220, 80, 70), e);
@@ -334,7 +393,9 @@ fn dialog(app: &mut CadApp, ctx: &egui::Context, name: &str, open: &mut bool) ->
     if let Some((cmd, params)) = action {
         match app.run(cmd, params) {
             Ok(v) => {
-                if cmd != "gost.check.show" {
+                if cmd == "gost.check.export" {
+                    st.result = Some(v["report"].clone());
+                } else if cmd != "gost.check.show" {
                     st.result = Some(v);
                 }
                 st.error = None;
@@ -344,6 +405,7 @@ fn dialog(app: &mut CadApp, ctx: &egui::Context, name: &str, open: &mut bool) ->
         }
     }
     set_temp(ctx, &key, st);
+    set_temp(ctx, "gost_report_path", report_path);
     if close {
         *open = false;
     }

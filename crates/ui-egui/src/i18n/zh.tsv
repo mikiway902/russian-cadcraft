@@ -1523,6 +1523,8 @@ menu	View	视图
 	GOST Drawing Sheet	GOST 图纸
 	GOST Sheet Formats	GOST 图纸幅面
 	Zone	分区
+	Report file	报告文件
+	Export JSON report	导出 JSON 报告
 	GOST Geometric Tolerance	GOST 几何公差
 	GOST Metal Hatch	GOST 金属剖面线
 	GOST Normative Profile	GOST 标准配置

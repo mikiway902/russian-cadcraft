@@ -1063,6 +1063,8 @@
 	GOST Sheet Formats	Форматы листов по ГОСТ
 	Zone	Зона
 	Units	Единицы измерения
+	Report file	Файл отчёта
+	Export JSON report	Экспорт отчёта JSON
 	GOST Drawing Check	Проверка оформления по ГОСТ
 	GOST Center Axes	Осевые линии по ГОСТ
 	GOST Cutting Plane	Обозначение секущей плоскости

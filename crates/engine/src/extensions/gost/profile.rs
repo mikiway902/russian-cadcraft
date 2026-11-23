@@ -48,7 +48,28 @@ pub(super) fn specs() -> Vec<CommandSpec> {
             .menu(&["Format", "GOST", "GOST Drawing Check"])
             .params("{} → limited measurable preset findings and mandatory manual/unverified checks; not a certificate of compliance")
             .noundo(),
+        CommandSpec::new("gost.check.export", "Export GOST Check Report", export_check)
+            .params("{path:string} → fresh JSON report, including manual checks and scope limits; does not certify compliance")
+            .noundo(),
     ]
+}
+
+fn export_check(s: &mut Session, p: &Value) -> Result<Value> {
+    let path = p
+        .get("path")
+        .and_then(Value::as_str)
+        .filter(|s| !s.trim().is_empty() && s.len() <= 4096 && !s.contains('\0'))
+        .ok_or_else(|| bad("gost.check.export", "nonempty output path required"))?;
+    let report = run_check(s, &json!({}))?;
+    let bytes = serde_json::to_vec_pretty(&report).map_err(|e| bad("gost.check.export", e.to_string()))?;
+    #[cfg(not(target_arch = "wasm32"))]
+    std::fs::write(path, &bytes).map_err(|e| bad("gost.check.export", format!("{path}: {e}")))?;
+    #[cfg(target_arch = "wasm32")]
+    {
+        let deliver = crate::cmd::file::deliver().ok_or_else(|| bad("gost.check.export", "file delivery unavailable"))?;
+        deliver(path, "application/json", &bytes).map_err(|e| bad("gost.check.export", e))?;
+    }
+    Ok(json!({"path":path,"bytes":bytes.len(),"report":report}))
 }
 
 const MAX_FINDINGS: usize = 2000;
