@@ -281,12 +281,20 @@ fn write_dimstyles(w: &mut W, d: &Drawing, cx: &mut Ctx, version: Version) {
         if s.annotative {
             annotative_xdata(w);
         }
-        if !newer.t.is_empty() {
+        if !newer.t.is_empty() || s.suppress_zero_tolerances {
             w.s(1001, dxf_ext::APP);
-            w.s(1000, dxf_ext::DIMVARS_LIST);
-            w.s(1002, "{");
-            w.xdata(newer.t);
-            w.s(1002, "}");
+            if !newer.t.is_empty() {
+                w.s(1000, dxf_ext::DIMVARS_LIST);
+                w.s(1002, "{");
+                w.xdata(newer.t);
+                w.s(1002, "}");
+            }
+            if s.suppress_zero_tolerances {
+                w.s(1000, dxf_ext::SUPPRESS_ZERO_TOLERANCES);
+                w.s(1002, "{");
+                w.i(1070, 1);
+                w.s(1002, "}");
+            }
         }
     }
     w.s(0, "ENDTAB");

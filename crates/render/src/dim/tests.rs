@@ -464,10 +464,61 @@ fn tolerance_and_limits() {
             s.tol_plus = 0.1;
             s.tol_minus = 0.2;
             s.decimals = 1;
+            s.tol_decimals = 1;
         }),
         1.0,
     );
     assert_eq!(lim.value, "10.1/9.8");
+}
+
+#[test]
+fn signed_deviations_keep_one_sign() {
+    let d = lin((0.0, 0.0), (12.0, 0.0), (0.0, 5.0), 0.0);
+    for (upper, lower, expected) in [(-0.032, 0.059, "\\S-0,032^-0,059;"), (0.059, -0.032, "\\S+0,059^+0,032;")] {
+        let geometry = dimension_geometry(
+            &d,
+            &st_with(|s| {
+                s.tolerance = true;
+                s.tol_plus = upper;
+                s.tol_minus = lower;
+                s.tol_decimals = 3;
+                s.decimal_separator = ",".into();
+            }),
+            1.0,
+        );
+        assert!(geometry.mtext.contains(expected), "{}", geometry.mtext);
+    }
+}
+
+#[test]
+fn angular_deviations_and_limits_use_angular_units() {
+    let mut dimension = lin((10.0, 0.0), (0.0, 10.0), (5.0, 5.0), 0.0);
+    dimension.kind = DimKind::Angular3P;
+    let mut style = st_with(|s| {
+        s.tolerance = true;
+        s.tol_plus = 0.5;
+        s.tol_minus = 0.25;
+        s.angular_decimals = 0;
+        s.tol_decimals = 2;
+        s.linear_factor = 100.0;
+        s.post = "<> mm".into();
+    });
+    let asymmetric = dimension_geometry(&dimension, &style, 1.0);
+    assert!(asymmetric.mtext.contains("\\S+0.50°^-0.25°;"), "{}", asymmetric.mtext);
+    assert!(asymmetric.value.starts_with("90°"), "{}", asymmetric.value);
+    assert!(!asymmetric.value.contains("mm"));
+    style.tol_minus = 0.5;
+    let symmetric = dimension_geometry(&dimension, &style, 1.0);
+    assert_eq!(symmetric.value, "90°±0.50°");
+    style.angular_unit = 1;
+    let minutes = dimension_geometry(&dimension, &style, 1.0);
+    assert_eq!(minutes.value, "90°±0°30'");
+    style.angular_unit = 0;
+    style.angular_decimals = 1;
+    style.limits = true;
+    style.tol_decimals = 1;
+    let limits = dimension_geometry(&dimension, &style, 1.0);
+    assert!(limits.mtext.contains("\\S90.5°^89.5°;"), "{}", limits.mtext);
 }
 
 #[test]
@@ -599,4 +650,37 @@ fn mtext_contents_write_the_diameter_sign_as_a_code() {
         assert_eq!(decode_value(&g.mtext_contents()), value, "{value:?} reads back");
         assert!(!g.mtext_contents().contains('⌀'));
     }
+}
+
+#[test]
+fn limit_dimensions_keep_tolerance_precision() {
+    let dimension = lin((0.0, 0.0), (12.0, 0.0), (0.0, 5.0), 0.0);
+    let style = st_with(|s| {
+        s.limits = true;
+        s.decimals = 0;
+        s.tol_decimals = 3;
+        s.tol_plus = 0.059;
+        s.tol_minus = -0.032;
+    });
+    assert_eq!(dimension_geometry(&dimension, &style, 1.0).value, "12.059/12.032");
+}
+
+#[test]
+fn zero_deviations_can_be_omitted_without_changing_standard_dimensions() {
+    let dimension = lin((0.0, 0.0), (12.0, 0.0), (0.0, 5.0), 0.0);
+    let mut style = st_with(|s| {
+        s.tolerance = true;
+        s.tol_plus = 0.0;
+        s.tol_minus = 0.02;
+        s.tol_decimals = 2;
+    });
+    assert!(dimension_geometry(&dimension, &style, 1.0).mtext.contains("\\S0.00^-0.02;"));
+    style.suppress_zero_tolerances = true;
+    assert!(dimension_geometry(&dimension, &style, 1.0).mtext.contains("\\S^-0.02;"));
+    style.tol_plus = 0.02;
+    style.tol_minus = 0.0;
+    assert!(dimension_geometry(&dimension, &style, 1.0).mtext.contains("\\S+0.02^;"));
+    style.tol_plus = 0.0;
+    let plain = st_with(|s| s.decimals = style.decimals);
+    assert_eq!(dimension_geometry(&dimension, &style, 1.0).value, dimension_geometry(&dimension, &plain, 1.0).value);
 }

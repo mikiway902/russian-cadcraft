@@ -105,6 +105,7 @@ fn dimension_style(scale: f64, policy: &Drafting) -> DimStyle {
         text_style: NAME.into(),
         center_mark: 0.0,
         zero_suppression: 8,
+        suppress_zero_tolerances: true,
         baseline_spacing: policy.baseline_spacing_mm,
         decimal_separator: ",".into(),
         dim_linetype: "Continuous".into(),

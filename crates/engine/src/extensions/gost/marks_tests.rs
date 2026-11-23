@@ -374,6 +374,24 @@ fn gost_tolerance_is_the_existing_native_engine_and_same_frame_geometry() {
 }
 
 #[test]
+fn coaxial_diameter_tolerance_preserves_native_frame_through_dxf() {
+    let mut s = session();
+    let params = json!({"at":[10,20],"symbol":"concentricity","tol1":{"value":0.02,"diameter":true},"datums":["A-B","C"]});
+    let result = tolerance(&mut s, &params).unwrap();
+    let EntityKind::Tolerance(expected) = &s.doc().unwrap().entity(handle(&result)).unwrap().kind else {
+        panic!("native tolerance required");
+    };
+    let expected = expected.clone();
+    let mut native = params;
+    native["style"] = json!("GOST");
+    native["tol1"]["value"] = json!("0,02");
+    let raw = (find_command("tolerance").unwrap().run)(&mut s, &native).unwrap();
+    assert_eq!(s.doc().unwrap().entity(handle(&raw)).unwrap().kind, EntityKind::Tolerance(expected.clone()));
+    let reopened = cadcraft_io::read_dxf(cadcraft_io::write_dxf(s.doc().unwrap()).as_bytes()).unwrap();
+    assert_eq!(reopened.entity(handle(&result)).unwrap().kind, EntityKind::Tolerance(expected));
+}
+
+#[test]
 fn tolerance_rejects_invalid_or_bypassing_inputs_before_any_mutation() {
     let mut s = session();
     for p in [
@@ -384,6 +402,9 @@ fn tolerance_rejects_invalid_or_bypassing_inputs_before_any_mutation() {
         json!({"at":[0,0],"symbol":"flatness","tol1":{"value":0.1,"diameter":true}}),
         json!({"at":[0,0],"symbol":"position","tol1":"0.1(L)"}),
         json!({"at":[0,0],"symbol":"position","tol1":0.1,"datums":["A","A"]}),
+        json!({"at":[0,0],"symbol":"position","tol1":0.1,"datums":["A-A"]}),
+        json!({"at":[0,0],"symbol":"position","tol1":0.1,"datums":["A-B","A"]}),
+        json!({"at":[0,0],"symbol":"position","tol1":0.1,"datums":["A-"]}),
         json!({"at":[0,0],"symbol":"position","tol1":0.1,"datums":["A","B","C","D"]}),
         json!({"at":[0,0],"symbol":"position","tol1":0.1,"projected":true}),
         json!({"at":[0,0],"symbol":"position","tol1":0.1,"height":5}),
@@ -544,4 +565,38 @@ fn legacy_unreadable_thread_inspection_warns_without_silent_repair() {
     let report = inspect(&mut s, &json!({"handle":h.hex()})).unwrap();
     assert!(report["reviewWarnings"].as_array().unwrap().iter().any(|w| w.as_str().unwrap().contains("Enlarge the view")));
     assert_eq!(s.doc().unwrap(), &before);
+}
+
+#[test]
+fn zero_deviation_policy_survives_dxf_and_can_be_disabled() {
+    let mut s = session();
+    s.execute("dimstyle", &json!({"name":"GOST","DIMTOL":1,"DIMTP":0,"DIMTM":0.02,"DIMTDEC":2})).unwrap();
+    let result = s.execute("dimlinear", &json!({"p1":[0,0],"p2":[12,0],"at":[6,5]})).unwrap();
+    let dimension_handle = handle(&result);
+    let mut drawing = s.doc().unwrap().clone();
+    for omit in [true, false, true] {
+        drawing.dim_styles.iter_mut().find(|style| style.name == "GOST").unwrap().suppress_zero_tolerances = omit;
+        drawing = cadcraft_io::read_dxf(cadcraft_io::write_dxf(&drawing).as_bytes()).unwrap();
+        let EntityKind::Dimension(dimension) = &drawing.entity(dimension_handle).unwrap().kind else {
+            panic!("editable dimension required");
+        };
+        let geometry = cadcraft_render::dimension_geometry(dimension, drawing.dim_style("GOST").unwrap(), 1.0);
+        let expected = if omit { "\\S^-0,02;" } else { "\\S0,00^-0,02;" };
+        assert!(geometry.mtext.contains(expected), "{}", geometry.mtext);
+    }
+}
+
+#[test]
+fn datum_identifiers_use_one_letter_or_explicit_common_base() {
+    let mut s = session();
+    for datums in [json!(["AB"]), json!(["АБ"]), json!(["A-B-C"])] {
+        let before = s.doc().unwrap().clone();
+        assert!(tolerance(&mut s, &json!({"at":[0,0],"symbol":"position","tol1":0.1,"datums":datums})).is_err());
+        assert_eq!(s.doc().unwrap(), &before);
+    }
+    let result = tolerance(&mut s, &json!({"at":[0,0],"symbol":"position","tol1":0.1,"datums":["А-Б"]})).unwrap();
+    let EntityKind::Tolerance(tolerance) = &s.doc().unwrap().entity(handle(&result)).unwrap().kind else {
+        panic!("native tolerance required");
+    };
+    assert!(tolerance.text.contains("А-Б"));
 }

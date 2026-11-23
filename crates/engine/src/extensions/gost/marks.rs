@@ -876,7 +876,13 @@ fn tolerance_value(v: &Value, name: &str) -> Result<cadcraft_doc::GdtTol> {
     Ok(t)
 }
 fn base(text: &str) -> bool {
-    !text.is_empty() && text.chars().count() <= 3 && text.chars().all(|c| c.is_ascii_uppercase() || ('А'..='Я').contains(&c))
+    text.chars().count() == 1 && text.chars().all(|c| c.is_ascii_uppercase() || ('А'..='Я').contains(&c) || c == 'Ё')
+}
+fn datum_base(text: &str) -> bool {
+    match text.split_once('-') {
+        Some((left, right)) => base(left) && base(right) && left != right,
+        None => base(text),
+    }
 }
 fn normalize_line(p: &Value) -> Result<Value> {
     let o = p.as_object().ok_or_else(|| bad(TOL, "tolerance line must be an object"))?;
@@ -893,7 +899,12 @@ fn normalize_line(p: &Value) -> Result<Value> {
     if t1.diameter
         && !matches!(
             characteristic,
-            GdtSymbol::Position | GdtSymbol::Straightness | GdtSymbol::Parallelism | GdtSymbol::Perpendicularity | GdtSymbol::Angularity
+            GdtSymbol::Position
+                | GdtSymbol::Concentricity
+                | GdtSymbol::Straightness
+                | GdtSymbol::Parallelism
+                | GdtSymbol::Perpendicularity
+                | GdtSymbol::Angularity
         )
     {
         return Err(bad(TOL, "diameter zone is not supported for this characteristic"));
@@ -936,10 +947,16 @@ fn normalize_line(p: &Value) -> Result<Value> {
                 }
                 _ => return Err(bad(TOL, "invalid datum")),
             };
-            if !base(&datum.letter) || datum.material.as_deref().is_some_and(|m| m != "M") || seen.contains(&datum.letter) {
-                return Err(bad(TOL, "bases must be distinct uppercase Latin/Russian letters with optional M"));
+            if !datum_base(&datum.letter)
+                || datum.material.as_deref().is_some_and(|m| m != "M")
+                || datum.letter.split('-').any(|letter| seen.iter().any(|previous| previous == letter))
+            {
+                return Err(bad(
+                    TOL,
+                    "bases must be distinct uppercase Latin/Russian letters, optionally paired with a hyphen for a common base, with optional M",
+                ));
             }
-            seen.push(datum.letter.clone());
+            seen.extend(datum.letter.split('-').map(str::to_owned));
             normalized.push(json!({"letter":datum.letter,"material":datum.material}));
         }
         if !ds.is_empty() && form {
