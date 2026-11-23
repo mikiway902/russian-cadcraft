@@ -68,7 +68,9 @@ struct Manual {
     id: String,
     #[serde(flatten)]
     fields: Fields,
-    quantity: u32,
+    quantity: Value,
+    #[serde(default)]
+    unit: String,
     #[serde(default)]
     note: String,
 }
@@ -112,7 +114,8 @@ struct Position {
 struct Row {
     id: String,
     fields: Fields,
-    quantity: u32,
+    quantity: Value,
+    unit: String,
     position: Option<u32>,
     sources: Vec<Handle>,
     note: String,
@@ -120,7 +123,7 @@ struct Row {
 
 pub(super) fn specs() -> Vec<CommandSpec> {
     vec![
-        CommandSpec::new(CMD, "GOST Specification", create).menu(&["Format","GOST","GOST Specification"]).params("{layout:string,sources?:[hex handle],manual?:[{id,section,designation,name,material?,format?,zone?,quantity,note?}],fields?:{title-block tag:string}}; A4 forms 1/1a, title forms 2/2a; source INSERT attributes DESIGNATION,NAME,SECTION,MATERIAL"),
+        CommandSpec::new(CMD, "GOST Specification", create).menu(&["Format","GOST","GOST Specification"]).params("{layout:string,sources?:[hex handle],manual?:[{id,section,designation,name,material?,format?,zone?,quantity:number|\"Техн.\",unit?:string,note?}],fields?:{title-block tag:string}}; fractional quantity/unit and Техн. only for Materials; A4 forms 1/1a, title forms 2/2a; source INSERT attributes DESIGNATION,NAME,SECTION,MATERIAL"),
         CommandSpec::new("gost.specification.edit", "Edit GOST Specification", edit).menu(&["Format","GOST","Edit GOST Specification"]).params("{handle,sources?:[hex handle] (replace links),manual?:[manual row] (replace manual rows),fields?:{title-block tag:string}}"),
         CommandSpec::new("gost.specification.inspect", "Inspect GOST Specification", inspect).params("{handle} → {rows,findings,pages,record,sections}").noundo(),
         CommandSpec::new("gost.position", "GOST Position", position).menu(&["Format","GOST","GOST Position"]).params("{specification:hex,target:source INSERT hex,at:[x,y],height?:5,shelf?:12}; number above horizontal shelf, associative leader"),
@@ -227,7 +230,7 @@ fn manual(p: &Value) -> Result<Vec<Manual>> {
     let mut ids = BTreeSet::new();
     for v in a {
         // Validate the flattened input explicitly: serde flatten and deny_unknown_fields conflict.
-        keys(v, &["id", "section", "designation", "name", "material", "format", "zone", "quantity", "note"])?;
+        keys(v, &["id", "section", "designation", "name", "material", "format", "zone", "quantity", "unit", "note"])?;
         let row: Manual = serde_json::from_value(v.clone()).map_err(|e| err(e.to_string()))?;
         validate_manual(&row)?;
         if !ids.insert(row.id.clone()) {
@@ -241,8 +244,12 @@ fn validate_manual(r: &Manual) -> Result<()> {
     bounded_text(&r.id, 40)?;
     bounded_text(&r.note, 60)?;
     validate_fields(&r.fields)?;
-    if r.id.is_empty() || r.quantity == 0 || r.quantity > 999_999 {
-        return Err(err("manual ID and quantity 1..999999 required"));
+    bounded_text(&r.unit, 12)?;
+    let material = r.fields.section == "Материалы";
+    let numeric = r.quantity.as_f64().is_some_and(|n| n.is_finite() && n > 0.0 && n <= 999_999.0 && (material || n.fract() == 0.0));
+    let technician = material && r.quantity.as_str() == Some("Техн.") && r.unit.is_empty();
+    if r.id.is_empty() || (!numeric && !technician) || (!material && !r.unit.is_empty()) {
+        return Err(err("quantity must be positive (integer outside Materials), at most 999999; Materials also allows Техн. without unit"));
     }
     Ok(())
 }
@@ -355,7 +362,8 @@ fn rows(d: &Drawing, r: &Record) -> Result<(Vec<Row>, Vec<String>)> {
             out.push(Row {
                 id: id.clone(),
                 fields: f.clone(),
-                quantity: handles.len() as u32,
+                quantity: json!(handles.len()),
+                unit: String::new(),
                 position: None,
                 sources: handles.clone(),
                 note: String::new(),
@@ -368,7 +376,13 @@ fn rows(d: &Drawing, r: &Record) -> Result<(Vec<Row>, Vec<String>)> {
                 l.sources.iter().map(|h| h.hex()).collect::<Vec<_>>().join(",")
             ));
             out.push(Row {
-                id: l.id.clone(), fields: l.last.clone(), quantity: 0, position: None, sources: Vec::new(), note: "НЕ РАЗРЕШЕНО".into()
+                id: l.id.clone(),
+                fields: l.last.clone(),
+                quantity: json!(0),
+                unit: String::new(),
+                position: None,
+                sources: Vec::new(),
+                note: "НЕ РАЗРЕШЕНО".into(),
             });
         }
     }
@@ -376,7 +390,8 @@ fn rows(d: &Drawing, r: &Record) -> Result<(Vec<Row>, Vec<String>)> {
         out.push(Row {
             id: format!("manual:{}", m.id),
             fields: m.fields.clone(),
-            quantity: m.quantity,
+            quantity: m.quantity.clone(),
+            unit: m.unit.clone(),
             position: None,
             sources: Vec::new(),
             note: m.note.clone(),
@@ -398,7 +413,7 @@ fn rows(d: &Drawing, r: &Record) -> Result<(Vec<Row>, Vec<String>)> {
     });
     let mut number = 0u32;
     for row in &mut out {
-        if row.quantity > 0 && !matches!(row.fields.section.as_str(), "Документация" | "Комплекты") {
+        if row.quantity.as_f64() != Some(0.0) && !matches!(row.fields.section.as_str(), "Документация" | "Комплекты") {
             number += 1;
             row.position = Some(number);
         }
@@ -463,7 +478,7 @@ fn table_page(d: &Drawing, cells: &[Vec<String>], first: bool) -> Vec<(Common, E
     }
     for row in &mut t.cells {
         for (column, cell) in row.iter_mut().enumerate() {
-            cell.text_height = Some(if column < 2 { 2.5 } else { 3.5 });
+            cell.text_height = Some(if column < 2 || column == 5 { 2.5 } else { 3.5 });
         }
     }
     let headers = ["Формат", "Зона", "Поз.", "Обозначение", "Наименование", "Кол.", "Примечание"];
@@ -535,14 +550,34 @@ fn paginated(d: &Drawing, rows: &[Row]) -> Result<Vec<Vec<Vec<String>>>> {
         let zones = fitted_lines(&row.fields.zone, WIDTHS[1] - 1.0, 2.5, &font);
         let designation = fitted_lines(&row.fields.designation, 68.0, 3.5, &font);
         let name = fitted_lines(&row.fields.name, 61.0, 3.5, &font);
-        let note_text = if row.fields.material.is_empty() {
+        let mut note_text = if row.fields.material.is_empty() {
             row.note.clone()
         } else if row.note.is_empty() {
             row.fields.material.clone()
         } else {
             format!("{}; {}", row.fields.material, row.note)
         };
+        if !row.unit.is_empty() {
+            if !note_text.is_empty() {
+                note_text.push_str("; ");
+            }
+            note_text.push_str(&row.unit);
+        }
         let notes = fitted_lines(&note_text, 20.0, 3.5, &font);
+        let amount = if row.fields.section == "Документация" {
+            String::new()
+        } else if let Some(text) = row.quantity.as_str() {
+            text.to_owned()
+        } else {
+            let mut text = row.quantity.to_string();
+            if let Some(decimal) = text.find('.') {
+                text.replace_range(decimal..=decimal, ",");
+            }
+            text
+        };
+        if cadcraft_fonts::text_width(&font, &amount, 2.5, 1.0) > WIDTHS[5] - 1.0 {
+            return Err(err("quantity cannot fit its column at 2.5 mm; review quantity precision"));
+        }
         let lines = designation.len().max(name.len()).max(notes.len()).max(formats.len()).max(zones.len());
         let heading = row.fields.section != current_section;
         let headings = fitted_lines(&row.fields.section, 61.0, 3.5, &font);
@@ -576,7 +611,7 @@ fn paginated(d: &Drawing, rows: &[Row]) -> Result<Vec<Vec<Vec<String>>>> {
                     if n == 0 { row.position.map(|n| n.to_string()).unwrap_or_default() } else { String::new() },
                     designation.get(n).cloned().unwrap_or_default(),
                     name.get(n).cloned().unwrap_or_default(),
-                    if n == 0 && row.fields.section != "Документация" { row.quantity.to_string() } else { String::new() },
+                    if n == 0 { amount.clone() } else { String::new() },
                     notes.get(n).cloned().unwrap_or_default(),
                 ]);
             }
@@ -715,7 +750,7 @@ fn rebuild(d: &mut Drawing, r: &mut Record) -> Result<Vec<String>> {
         })?;
     }
     for l in &mut r.linked {
-        let current: Vec<_> = rows.iter().filter(|row| row.id == l.id && row.quantity > 0).collect();
+        let current: Vec<_> = rows.iter().filter(|row| row.id == l.id && row.quantity.as_f64().is_some_and(|n| n > 0.0)).collect();
         if let Some(row) = current.first() {
             l.last = row.fields.clone();
             l.sources = current.iter().flat_map(|r| r.sources.iter().copied()).take(MAX_SOURCES + 1).collect();

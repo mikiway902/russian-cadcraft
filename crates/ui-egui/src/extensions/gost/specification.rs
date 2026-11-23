@@ -210,10 +210,13 @@ pub(super) fn dialog(app: &mut CadApp, ctx: &egui::Context, open: &mut bool) -> 
                                     }
                                 }
                                 ui.label(crate::tl!("Quantity"));
-                                let mut n = row["quantity"].as_u64().unwrap_or(1);
-                                if ui.add(egui::DragValue::new(&mut n).range(1..=1_000_000)).changed() {
-                                    row["quantity"] = json!(n);
+                                let mut amount = row["quantity"].as_str().map(str::to_owned).unwrap_or_else(|| row["quantity"].to_string());
+                                if ui.add(egui::TextEdit::singleline(&mut amount).desired_width(100.0).char_limit(24)).changed() {
+                                    row["quantity"] =
+                                        amount.replace(',', ".").parse::<serde_json::Number>().map(Value::Number).unwrap_or_else(|_| json!(amount));
                                 }
+                                ui.label(crate::tl!("Units"));
+                                field(ui, row, "unit");
                                 ui.end_row();
                             });
                         });
@@ -244,7 +247,11 @@ pub(super) fn dialog(app: &mut CadApp, ctx: &egui::Context, open: &mut bool) -> 
                                 ui.label(row["position"].as_u64().map(|n| n.to_string()).unwrap_or_default());
                                 ui.label(row["fields"]["designation"].as_str().unwrap_or(""));
                                 ui.label(row["fields"]["name"].as_str().unwrap_or(""));
-                                ui.label(row["quantity"].to_string());
+                                if let Some(text) = row["quantity"].as_str() {
+                                    ui.label(text);
+                                } else {
+                                    ui.label(row["quantity"].to_string());
+                                }
                                 ui.end_row();
                             }
                         });
