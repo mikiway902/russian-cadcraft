@@ -229,3 +229,23 @@ fn kits_and_documents_do_not_receive_component_positions() {
         assert_eq!(row["position"], position, "{row}");
     }
 }
+
+#[test]
+fn manual_format_and_zone_survive_edit_undo_and_dxf_in_their_columns() {
+    let mut s = crate::extensions::new_session();
+    let mut row = json!({"id":"p","section":"Детали","designation":"А.001","name":"Втулка","quantity":1,"format":"А4","zone":"Б2"});
+    let spec = handle_result(&s.execute(CMD, &json!({"layout":"Ручная","manual":[row.clone()]})).unwrap());
+    row["format"] = json!("БЧ");
+    row["zone"] = json!("В3");
+    s.execute("gost.specification.edit", &json!({"handle":spec.hex(),"manual":[row]})).unwrap();
+    let report = inspect_rows(&mut s, spec);
+    assert_eq!(report["rows"][0]["fields"]["format"], "БЧ");
+    assert_eq!(report["rows"][0]["fields"]["zone"], "В3");
+    s.undo().unwrap();
+    let d = cadcraft_io::read_dxf(cadcraft_io::write_dxf(s.doc().unwrap()).as_bytes()).unwrap();
+    let record = load_record(&d, spec).unwrap();
+    let (rows, _) = rows(&d, &record).unwrap();
+    let pages = paginated(&d, &rows).unwrap();
+    let cells = pages[0].iter().find(|cells| cells[3] == "А.001").unwrap();
+    assert_eq!(&cells[..3], &["А4", "Б2", "1"]);
+}

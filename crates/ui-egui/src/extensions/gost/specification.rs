@@ -200,10 +200,12 @@ pub(super) fn dialog(app: &mut CadApp, ctx: &egui::Context, open: &mut bool) -> 
                                     ("name", crate::tl!("Name")),
                                     ("material", crate::tl!("Material")),
                                     ("note", crate::tl!("Note")),
+                                    ("format", crate::tl!("Format")),
+                                    ("zone", crate::tl!("Zone")),
                                 ] {
                                     ui.label(label);
                                     field(ui, row, key);
-                                    if key == "name" || key == "note" {
+                                    if matches!(key, "name" | "note" | "zone") {
                                         ui.end_row();
                                     }
                                 }

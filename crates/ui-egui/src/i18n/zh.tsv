@@ -1521,6 +1521,8 @@ menu	View	视图
 	GOST Drawing Check	GOST 图纸检查
 	GOST Drawing Setup	GOST 绘图设置
 	GOST Drawing Sheet	GOST 图纸
+	GOST Sheet Formats	GOST 图纸幅面
+	Zone	分区
 	GOST Geometric Tolerance	GOST 几何公差
 	GOST Metal Hatch	GOST 金属剖面线
 	GOST Normative Profile	GOST 标准配置
@@ -1596,7 +1598,7 @@ menu	View	视图
 	Cutaway — retained geometry	剖视图 — 保留剖切面后方的几何
 	Detached cross-section — thick contour	移出断面 — 粗轮廓
 	Imposed cross-section — thin contour	重合断面 — 细轮廓
-	Cross-sections contain only the cutting-plane regions.	断面仅包含剖切面内的区域。
+	Cross-sections keep the full native contour when the plane contains a cavity's axis; hatching remains material-only.	剖切面包含孔或凹槽的轴线时，断面保留完整的原生轮廓；剖面线仅填充实际材料。
 	Imposed cross-sections do not erase the underlying view.	重合断面不会擦除原视图的轮廓。
 	Detached cross-section created.	移出断面已创建。
 	Imposed cross-section created.	重合断面已创建。

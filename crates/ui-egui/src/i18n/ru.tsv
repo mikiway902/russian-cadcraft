@@ -1060,6 +1060,8 @@
 	GOST / ESKD	ГОСТ / ЕСКД
 	GOST Drawing Setup	Настройка чертежа по ГОСТ
 	GOST Drawing Sheet	Лист чертежа по ГОСТ
+	GOST Sheet Formats	Форматы листов по ГОСТ
+	Zone	Зона
 	GOST Drawing Check	Проверка оформления по ГОСТ
 	GOST Center Axes	Осевые линии по ГОСТ
 	GOST Cutting Plane	Обозначение секущей плоскости
@@ -1428,7 +1430,7 @@
 	Cutaway — retained geometry	Разрез — с геометрией за плоскостью
 	Detached cross-section — thick contour	Вынесенное сечение — основной контур
 	Imposed cross-section — thin contour	Наложенное сечение — тонкий контур
-	Cross-sections contain only the cutting-plane regions.	Сечение содержит только фигуру в секущей плоскости.
+	Cross-sections keep the full native contour when the plane contains a cavity's axis; hatching remains material-only.	Если секущая плоскость проходит через ось отверстия или углубления, восстанавливается полный native-контур; штрихуется только материал.
 	Imposed cross-sections do not erase the underlying view.	Наложенное сечение не прерывает контур исходного вида.
 	Detached cross-section created.	Вынесенное сечение создано.
 	Imposed cross-section created.	Наложенное сечение создано.

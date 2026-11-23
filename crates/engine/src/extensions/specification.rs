@@ -57,6 +57,10 @@ struct Fields {
     name: String,
     #[serde(default)]
     material: String,
+    #[serde(default)]
+    format: String,
+    #[serde(default)]
+    zone: String,
 }
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -116,7 +120,7 @@ struct Row {
 
 pub(super) fn specs() -> Vec<CommandSpec> {
     vec![
-        CommandSpec::new(CMD, "GOST Specification", create).menu(&["Format","GOST","GOST Specification"]).params("{layout:string,sources?:[hex handle],manual?:[{id,section,designation,name,material?,quantity,note?}],fields?:{title-block tag:string}}; A4 forms 1/1a, title forms 2/2a; source INSERT attributes DESIGNATION,NAME,SECTION,MATERIAL"),
+        CommandSpec::new(CMD, "GOST Specification", create).menu(&["Format","GOST","GOST Specification"]).params("{layout:string,sources?:[hex handle],manual?:[{id,section,designation,name,material?,format?,zone?,quantity,note?}],fields?:{title-block tag:string}}; A4 forms 1/1a, title forms 2/2a; source INSERT attributes DESIGNATION,NAME,SECTION,MATERIAL"),
         CommandSpec::new("gost.specification.edit", "Edit GOST Specification", edit).menu(&["Format","GOST","Edit GOST Specification"]).params("{handle,sources?:[hex handle] (replace links),manual?:[manual row] (replace manual rows),fields?:{title-block tag:string}}"),
         CommandSpec::new("gost.specification.inspect", "Inspect GOST Specification", inspect).params("{handle} → {rows,findings,pages,record,sections}").noundo(),
         CommandSpec::new("gost.position", "GOST Position", position).menu(&["Format","GOST","GOST Position"]).params("{specification:hex,target:source INSERT hex,at:[x,y],height?:5,shelf?:12}; number above horizontal shelf, associative leader"),
@@ -155,6 +159,8 @@ fn validate_fields(f: &Fields) -> Result<()> {
     bounded_text(&f.designation, 40)?;
     bounded_text(&f.name, 80)?;
     bounded_text(&f.material, 40)?;
+    bounded_text(&f.format, 16)?;
+    bounded_text(&f.zone, 16)?;
     if f.name.trim().is_empty() {
         return Err(err("part name is required"));
     }
@@ -205,6 +211,8 @@ fn source_fields(d: &Drawing, e: &Entity) -> Result<Fields> {
         name: get("NAME")?,
         section: get("SECTION")?,
         material: values.get("MATERIAL").cloned().unwrap_or_default(),
+        format: String::new(),
+        zone: String::new(),
     };
     validate_fields(&fields)?;
     Ok(fields)
@@ -219,7 +227,7 @@ fn manual(p: &Value) -> Result<Vec<Manual>> {
     let mut ids = BTreeSet::new();
     for v in a {
         // Validate the flattened input explicitly: serde flatten and deny_unknown_fields conflict.
-        keys(v, &["id", "section", "designation", "name", "material", "quantity", "note"])?;
+        keys(v, &["id", "section", "designation", "name", "material", "format", "zone", "quantity", "note"])?;
         let row: Manual = serde_json::from_value(v.clone()).map_err(|e| err(e.to_string()))?;
         validate_manual(&row)?;
         if !ids.insert(row.id.clone()) {
@@ -454,8 +462,8 @@ fn table_page(d: &Drawing, cells: &[Vec<String>], first: bool) -> Vec<(Common, E
         *h += 1.0;
     }
     for row in &mut t.cells {
-        for cell in row {
-            cell.text_height = Some(3.5);
+        for (column, cell) in row.iter_mut().enumerate() {
+            cell.text_height = Some(if column < 2 { 2.5 } else { 3.5 });
         }
     }
     let headers = ["Формат", "Зона", "Поз.", "Обозначение", "Наименование", "Кол.", "Примечание"];
@@ -469,7 +477,7 @@ fn table_page(d: &Drawing, cells: &[Vec<String>], first: bool) -> Vec<(Common, E
             result.push(EntityKind::Text(text(
                 header.into(),
                 Vec2::new(x + width / 2.0, 284.5),
-                3.5,
+                if n == 0 { 2.5 } else { 3.5 },
                 if matches!(n, 0 | 1 | 2 | 5) { std::f64::consts::FRAC_PI_2 } else { 0.0 },
             )));
         }
@@ -501,7 +509,7 @@ fn table_page(d: &Drawing, cells: &[Vec<String>], first: bool) -> Vec<(Common, E
         })
         .collect()
 }
-fn fitted_lines(value: &str, width: f64, font: &cadcraft_fonts::TextFont) -> Vec<String> {
+fn fitted_lines(value: &str, width: f64, height: f64, font: &cadcraft_fonts::TextFont) -> Vec<String> {
     if value.is_empty() {
         return vec![String::new()];
     }
@@ -509,7 +517,7 @@ fn fitted_lines(value: &str, width: f64, font: &cadcraft_fonts::TextFont) -> Vec
     let mut start = 0;
     for (index, c) in value.char_indices() {
         let end = index + c.len_utf8();
-        if cadcraft_fonts::text_width(font, value.get(start..end).unwrap_or(""), 3.5, 1.0) > width && index > start {
+        if cadcraft_fonts::text_width(font, value.get(start..end).unwrap_or(""), height, 1.0) > width && index > start {
             lines.push(value.get(start..index).unwrap_or("").to_string());
             start = index;
         }
@@ -523,8 +531,10 @@ fn paginated(d: &Drawing, rows: &[Row]) -> Result<Vec<Vec<Vec<String>>>> {
     let font = d.text_style("GOST").map(cadcraft_render::style_font).unwrap_or_else(|| cadcraft_fonts::TextFont::resolve(cadcraft_fonts::GOST_FONT));
     for row in rows {
         // Match the actual native table font; never squeeze labels to fit a character estimate.
-        let designation = fitted_lines(&row.fields.designation, 68.0, &font);
-        let name = fitted_lines(&row.fields.name, 61.0, &font);
+        let formats = fitted_lines(&row.fields.format, WIDTHS[0] - 1.0, 2.5, &font);
+        let zones = fitted_lines(&row.fields.zone, WIDTHS[1] - 1.0, 2.5, &font);
+        let designation = fitted_lines(&row.fields.designation, 68.0, 3.5, &font);
+        let name = fitted_lines(&row.fields.name, 61.0, 3.5, &font);
         let note_text = if row.fields.material.is_empty() {
             row.note.clone()
         } else if row.note.is_empty() {
@@ -532,10 +542,10 @@ fn paginated(d: &Drawing, rows: &[Row]) -> Result<Vec<Vec<Vec<String>>>> {
         } else {
             format!("{}; {}", row.fields.material, row.note)
         };
-        let notes = fitted_lines(&note_text, 20.0, &font);
-        let lines = designation.len().max(name.len()).max(notes.len());
+        let notes = fitted_lines(&note_text, 20.0, 3.5, &font);
+        let lines = designation.len().max(name.len()).max(notes.len()).max(formats.len()).max(zones.len());
         let heading = row.fields.section != current_section;
-        let headings = fitted_lines(&row.fields.section, 61.0, &font);
+        let headings = fitted_lines(&row.fields.section, 61.0, 3.5, &font);
         let needed = lines + if heading { headings.len() } else { 0 };
         let limit = if pages.len() == 1 { 29 } else { 32 };
         if needed > limit {
@@ -561,8 +571,8 @@ fn paginated(d: &Drawing, rows: &[Row]) -> Result<Vec<Vec<Vec<String>>>> {
             }
             for n in 0..lines {
                 page.push(vec![
-                    String::new(),
-                    String::new(),
+                    formats.get(n).cloned().unwrap_or_default(),
+                    zones.get(n).cloned().unwrap_or_default(),
                     if n == 0 { row.position.map(|n| n.to_string()).unwrap_or_default() } else { String::new() },
                     designation.get(n).cloned().unwrap_or_default(),
                     name.get(n).cloned().unwrap_or_default(),
