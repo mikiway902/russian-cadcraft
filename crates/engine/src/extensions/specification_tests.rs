@@ -205,3 +205,27 @@ fn specification_page_transforms_and_partial_deletion_are_atomic_errors() {
     s.execute("erase", &json!({"handles":pages})).unwrap();
     assert!(s.doc().unwrap().entity(spec).is_none());
 }
+
+#[test]
+fn kits_and_documents_do_not_receive_component_positions() {
+    let mut s = crate::extensions::new_session();
+    let result = s
+        .execute(
+            CMD,
+            &json!({"layout":"Ручная","manual":[
+                {"id":"doc","section":"Документация","designation":"А.001СБ","name":"Сборочный чертёж","quantity":1},
+                {"id":"part","section":"Детали","designation":"А.001","name":"Втулка","quantity":2},
+                {"id":"kit","section":"Комплекты","designation":"А.010","name":"Комплект монтажных частей","quantity":1}
+            ]}),
+        )
+        .unwrap();
+    let handle = handle_result(&result);
+    let reopened = cadcraft_io::read_dxf(cadcraft_io::write_dxf(s.doc().unwrap()).as_bytes()).unwrap();
+    s.open_drawing(reopened, "manual specification", None);
+    let report = inspect_rows(&mut s, handle);
+    let rows = report["rows"].as_array().unwrap();
+    for (section, position) in [("Документация", Value::Null), ("Детали", json!(1)), ("Комплекты", Value::Null)] {
+        let row = rows.iter().find(|row| row["fields"]["section"] == section).unwrap();
+        assert_eq!(row["position"], position, "{row}");
+    }
+}

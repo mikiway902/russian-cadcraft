@@ -390,7 +390,7 @@ fn rows(d: &Drawing, r: &Record) -> Result<(Vec<Row>, Vec<String>)> {
     });
     let mut number = 0u32;
     for row in &mut out {
-        if row.quantity > 0 && row.fields.section != SECTIONS[0] {
+        if row.quantity > 0 && !matches!(row.fields.section.as_str(), "Документация" | "Комплекты") {
             number += 1;
             row.position = Some(number);
         }

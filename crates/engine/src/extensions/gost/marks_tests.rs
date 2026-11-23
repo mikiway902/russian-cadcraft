@@ -400,7 +400,7 @@ fn tolerance_rejects_invalid_or_bypassing_inputs_before_any_mutation() {
         json!({"at":[0,0],"symbol":"flatness","tol1":"not a number"}),
         json!({"at":[0,0],"symbol":"roundness","tol1":0.1,"datums":["A"]}),
         json!({"at":[0,0],"symbol":"flatness","tol1":{"value":0.1,"diameter":true}}),
-        json!({"at":[0,0],"symbol":"position","tol1":"0.1(L)"}),
+        json!({"at":[0,0],"symbol":"position","tol1":"0.1(S)"}),
         json!({"at":[0,0],"symbol":"position","tol1":0.1,"datums":["A","A"]}),
         json!({"at":[0,0],"symbol":"position","tol1":0.1,"datums":["A-A"]}),
         json!({"at":[0,0],"symbol":"position","tol1":0.1,"datums":["A-B","A"]}),
@@ -621,4 +621,17 @@ fn projected_zone_modifier_is_inside_tolerance_compartment_after_dxf() {
         ]
     );
     assert_eq!(rows[0][3], vec![cadcraft_doc::GdtRun::Text("A".into())]);
+}
+
+#[test]
+fn least_material_condition_survives_native_dxf_on_tolerance_and_datum() {
+    let mut s = session();
+    let result = tolerance(&mut s, &json!({"at":[20,30],"symbol":"position","tol1":"0.1(L)","datums":["A(L)"]})).unwrap();
+    let reopened = cadcraft_io::read_dxf(cadcraft_io::write_dxf(s.doc().unwrap()).as_bytes()).unwrap();
+    let EntityKind::Tolerance(tolerance) = &reopened.entity(handle(&result)).unwrap().kind else {
+        panic!("native tolerance required");
+    };
+    let rows = cadcraft_doc::parse_frame(&tolerance.text);
+    assert_eq!(rows[0][1], vec![cadcraft_doc::GdtRun::Text("0,1".into()), cadcraft_doc::GdtRun::Symbol(GdtSymbol::Lmc)]);
+    assert_eq!(rows[0][3], vec![cadcraft_doc::GdtRun::Text("A".into()), cadcraft_doc::GdtRun::Symbol(GdtSymbol::Lmc)]);
 }

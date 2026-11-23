@@ -49,7 +49,7 @@ pub(super) fn specs() -> Vec<CommandSpec> {
             .interactive(|_| Ok(Box::new(crate::cmd::machines::SelectRun::new(INSPECT, "GOST.SYMBOL.INSPECT")))),
         CommandSpec::new(TOL, "GOST Geometric Tolerance", tolerance)
             .menu(&["Format", "GOST", "GOST Geometric Tolerance"])
-            .params("{at:[x,y],symbol:existing TOLERANCE characteristic,tol1:positive number|string|{value,diameter?:bool,material?:M},tol2?,datums?:[letter|{letter,material?:M}] (up to 3 distinct bases; common base A-B),line2?:{symbol,tol1,tol2?,datums?},projected?:bool (modifier after first tolerance value; length/location require separate theoretically exact dimensions),datumId?:uppercase base,rotation?:degrees}; raw text/style overrides are rejected; delegates native TOLERANCE using GOST text/dimension style, scale 1 in paper space")
+            .params("{at:[x,y],symbol:existing TOLERANCE characteristic,tol1:positive number|string|{value,diameter?:bool,material?:M|L},tol2?,datums?:[letter|{letter,material?:M|L}] (up to 3 distinct bases; common base A-B),line2?:{symbol,tol1,tol2?,datums?},projected?:bool (modifier after first tolerance value; length/location require separate theoretically exact dimensions),datumId?:uppercase base,rotation?:degrees}; raw text/style overrides are rejected; delegates native TOLERANCE using GOST text/dimension style, scale 1 in paper space")
             .interactive(|_| Ok(Box::new(CreateM::new(TOL, "GOST.TOLERANCE")))),
     ]
 }
@@ -862,7 +862,7 @@ fn tolerance_value(v: &Value, name: &str) -> Result<cadcraft_doc::GdtTol> {
                 t.diameter = d.as_bool().ok_or_else(|| bad(TOL, "diameter must be boolean"))?;
             }
             if let Some(m) = o.get("material") {
-                t.material = Some(m.as_str().ok_or_else(|| bad(TOL, "material must be M"))?.to_string());
+                t.material = Some(m.as_str().ok_or_else(|| bad(TOL, "material must be M or L"))?.to_string());
             }
             t
         }
@@ -870,8 +870,8 @@ fn tolerance_value(v: &Value, name: &str) -> Result<cadcraft_doc::GdtTol> {
     };
     let n = t.value.replace(',', ".").parse::<f64>().map_err(|_| bad(TOL, format!("{name} value must be numeric")))?;
     number(TOL, name, n, 1e-9, 1e6)?;
-    if t.material.as_deref().is_some_and(|m| m != "M") {
-        return Err(bad(TOL, "this GOST wrapper supports only maximum-material M; use native TOLERANCE for other conventions"));
+    if t.material.as_deref().is_some_and(|m| !matches!(m, "M" | "L")) {
+        return Err(bad(TOL, "material must be maximum-material M or least-material L"));
     }
     Ok(t)
 }
@@ -941,19 +941,19 @@ fn normalize_line(p: &Value) -> Result<Value> {
                         letter: o.get("letter").and_then(Value::as_str).ok_or_else(|| bad(TOL, "datum letter is required"))?.into(),
                         material: o
                             .get("material")
-                            .map(|v| v.as_str().map(str::to_owned).ok_or_else(|| bad(TOL, "datum material must be M")))
+                            .map(|v| v.as_str().map(str::to_owned).ok_or_else(|| bad(TOL, "datum material must be M or L")))
                             .transpose()?,
                     }
                 }
                 _ => return Err(bad(TOL, "invalid datum")),
             };
             if !datum_base(&datum.letter)
-                || datum.material.as_deref().is_some_and(|m| m != "M")
+                || datum.material.as_deref().is_some_and(|m| !matches!(m, "M" | "L"))
                 || datum.letter.split('-').any(|letter| seen.iter().any(|previous| previous == letter))
             {
                 return Err(bad(
                     TOL,
-                    "bases must be distinct uppercase Latin/Russian letters, optionally paired with a hyphen for a common base, with optional M",
+                    "bases must be distinct uppercase Latin/Russian letters, optionally paired with a hyphen for a common base, with optional M or L",
                 ));
             }
             seen.extend(datum.letter.split('-').map(str::to_owned));
@@ -1050,7 +1050,7 @@ fn tolerance(s: &mut Session, p: &Value) -> Result<Value> {
     result["delegatedTo"] = json!("tolerance");
     result["style"] = json!(style.name);
     result["limitations"] = json!([
-        "Native feature-control frame, not a geometric measurement or a certificate. Maximum-material M is supported; other material conventions use native TOLERANCE. Datum selection and zone suitability require engineering review."
+        "Native feature-control frame, not a geometric measurement or a certificate. Maximum-material M and least-material L are supported. Datum selection and zone suitability require engineering review."
     ]);
     Ok(result)
 }
