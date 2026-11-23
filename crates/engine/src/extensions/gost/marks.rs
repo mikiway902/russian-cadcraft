@@ -49,7 +49,7 @@ pub(super) fn specs() -> Vec<CommandSpec> {
             .interactive(|_| Ok(Box::new(crate::cmd::machines::SelectRun::new(INSPECT, "GOST.SYMBOL.INSPECT")))),
         CommandSpec::new(TOL, "GOST Geometric Tolerance", tolerance)
             .menu(&["Format", "GOST", "GOST Geometric Tolerance"])
-            .params("{at:[x,y],symbol:existing TOLERANCE characteristic,tol1:positive number|string|{value,diameter?:bool,material?:M},tol2?,datums?:[letter|{letter,material?:M}] (up to 3 distinct bases),line2?:{symbol,tol1,tol2?,datums?},projected?:bool,height?:positive mm,datumId?:uppercase base,rotation?:degrees}; raw text/style overrides are rejected; delegates native TOLERANCE using GOST text/dimension style, scale 1 in paper space")
+            .params("{at:[x,y],symbol:existing TOLERANCE characteristic,tol1:positive number|string|{value,diameter?:bool,material?:M},tol2?,datums?:[letter|{letter,material?:M}] (up to 3 distinct bases; common base A-B),line2?:{symbol,tol1,tol2?,datums?},projected?:bool (modifier after first tolerance value; length/location require separate theoretically exact dimensions),datumId?:uppercase base,rotation?:degrees}; raw text/style overrides are rejected; delegates native TOLERANCE using GOST text/dimension style, scale 1 in paper space")
             .interactive(|_| Ok(Box::new(CreateM::new(TOL, "GOST.TOLERANCE")))),
     ]
 }
@@ -992,17 +992,13 @@ fn tolerance(s: &mut Session, p: &Value) -> Result<Value> {
         None => false,
         Some(v) => v.as_bool().ok_or_else(|| bad(TOL, "projected must be boolean"))?,
     };
-    if let Some(v) = p.get("height") {
-        let h = v.as_f64().ok_or_else(|| bad(TOL, "height must be positive mm"))?;
-        number(TOL, "height", h, 0.001, 1e6)?;
-        if !projected {
-            return Err(bad(TOL, "height requires projected:true"));
-        }
-        native["height"] = json!(decimal(h));
-    } else if projected {
-        return Err(bad(TOL, "projected:true requires a positive height"));
+    if p.get("height").is_some() {
+        return Err(bad(
+            TOL,
+            "projected-zone length and location require theoretically exact dimensions (GOST R 2.308-2023 5.14), not a height row in the frame",
+        ));
     }
-    native["projected"] = json!(projected);
+    native["tol1"]["projected"] = json!(projected);
     if let Some(v) = p.get("datumId") {
         let id = v.as_str().filter(|v| base(v)).ok_or_else(|| bad(TOL, "datumId must be uppercase base letters"))?;
         native["datumId"] = json!(id);

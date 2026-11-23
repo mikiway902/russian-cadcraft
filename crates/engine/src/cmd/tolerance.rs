@@ -15,7 +15,7 @@ pub fn specs() -> Vec<CommandSpec> {
             .menu(&["Dimension", "Tolerance..."])
             .alias(&["tol"])
             .params(
-                "{at: [x,y], symbol?: position|concentricity|symmetry|parallelism|perpendicularity|angularity|cylindricity|flatness|circularity|straightness|surfaceprofile|lineprofile|circularrunout|totalrunout, tol1?: \"%%c0.1(M)\" | {value, diameter?, material?: M|L|S}, tol2?, datums?: [\"A(M)\", \"B\", {letter, material?}] (up to 3), line2?: {symbol?, tol1?, tol2?, datums?}, height? (projected zone), projected?, datumId?, rotation? (degrees), style? (dimension style; default DIMSTYLE), text? (the frame string as in DXF, instead of the fields)}",
+                "{at: [x,y], symbol?: position|concentricity|symmetry|parallelism|perpendicularity|angularity|cylindricity|flatness|circularity|straightness|surfaceprofile|lineprofile|circularrunout|totalrunout, tol1?: \"%%c0.1(M)\" | {value, diameter?, material?: M|L|S, projected?: bool (modifier in this compartment)}, tol2?, datums?: [\"A(M)\", \"B\", {letter, material?}] (up to 3), line2?: {symbol?, tol1?, tol2?, datums?}, height? (projected zone), projected?, datumId?, rotation? (degrees), style? (dimension style; default DIMSTYLE), text? (the frame string as in DXF, instead of the fields)}",
             )
             .interactive(|s| Ok(Box::new(ToleranceM::new(s)))),
     ]
@@ -34,7 +34,7 @@ pub fn parse_tol(s: &str) -> GdtTol {
         }
     }
     let (rest, material) = split_material(t);
-    GdtTol { diameter, value: rest.to_string(), material }
+    GdtTol { diameter, value: rest.to_string(), material, projected: false }
 }
 
 /// A datum reference typed as text: the letter(s) and an optional `(M)` / `(L)` / `(S)` suffix.
@@ -65,6 +65,7 @@ fn tol_value(v: Option<&Value>) -> Option<GdtTol> {
                 _ => String::new(),
             },
             material: str_param(o, "material").map(str::to_string),
+            projected: bool_or(o, "projected", false),
         }),
         _ => None,
     }

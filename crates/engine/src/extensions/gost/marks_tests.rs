@@ -406,7 +406,7 @@ fn tolerance_rejects_invalid_or_bypassing_inputs_before_any_mutation() {
         json!({"at":[0,0],"symbol":"position","tol1":0.1,"datums":["A-B","A"]}),
         json!({"at":[0,0],"symbol":"position","tol1":0.1,"datums":["A-"]}),
         json!({"at":[0,0],"symbol":"position","tol1":0.1,"datums":["A","B","C","D"]}),
-        json!({"at":[0,0],"symbol":"position","tol1":0.1,"projected":true}),
+        json!({"at":[0,0],"symbol":"position","tol1":0.1,"projected":"true"}),
         json!({"at":[0,0],"symbol":"position","tol1":0.1,"height":5}),
         json!({"at":[0,0],"symbol":"position","tol1":0.1,"text":"raw frame"}),
         json!({"at":[0,0],"symbol":"position","tol1":0.1,"style":"Standard"}),
@@ -424,7 +424,7 @@ fn tolerance_paper_defaults_do_not_multiply_text_by_model_scale() {
     super::super::profile::install(&mut s, &json!({"scale":5})).unwrap();
     let name = s.doc().unwrap().layouts.first().unwrap().name.clone();
     s.state_mut().unwrap().space = Space::Paper(name);
-    let p = json!({"at":[10,20],"symbol":"position","tol1":0.1,"projected":true,"height":10,"datumId":"A","line2":{"symbol":"parallelism","tol1":0.05,"datums":["B"]}});
+    let p = json!({"at":[10,20],"symbol":"position","tol1":0.1,"projected":true,"datumId":"A","line2":{"symbol":"parallelism","tol1":0.05,"datums":["B"]}});
     let r = tolerance(&mut s, &p).unwrap();
     let EntityKind::Tolerance(t) = &s.doc().unwrap().entity(handle(&r)).unwrap().kind else {
         panic!();
@@ -599,4 +599,26 @@ fn datum_identifiers_use_one_letter_or_explicit_common_base() {
         panic!("native tolerance required");
     };
     assert!(tolerance.text.contains("А-Б"));
+}
+
+#[test]
+fn projected_zone_modifier_is_inside_tolerance_compartment_after_dxf() {
+    let mut s = session();
+    let result =
+        tolerance(&mut s, &json!({"at":[20,30],"symbol":"position","tol1":{"value":0.1,"diameter":true},"datums":["A"],"projected":true})).unwrap();
+    let reopened = cadcraft_io::read_dxf(cadcraft_io::write_dxf(s.doc().unwrap()).as_bytes()).unwrap();
+    let EntityKind::Tolerance(tolerance) = &reopened.entity(handle(&result)).unwrap().kind else {
+        panic!("native tolerance required");
+    };
+    let rows = cadcraft_doc::parse_frame(&tolerance.text);
+    assert_eq!(rows.len(), 1, "no separate projected-height frame");
+    assert_eq!(
+        rows[0][1],
+        vec![
+            cadcraft_doc::GdtRun::Symbol(GdtSymbol::Diameter),
+            cadcraft_doc::GdtRun::Text("0,1".into()),
+            cadcraft_doc::GdtRun::Symbol(GdtSymbol::Projected),
+        ]
+    );
+    assert_eq!(rows[0][3], vec![cadcraft_doc::GdtRun::Text("A".into())]);
 }
