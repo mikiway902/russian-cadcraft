@@ -52,6 +52,27 @@ Workspace, логи, support, autosave и eframe `app.ron` выбираются 
 Политика оформления, полнота нормативного охвата и официальный контроль документа —
 разные свойства; каталог источников не является сертификатом.
 
+Размеры листов таблиц 1–2 ГОСТ 2.301-68 компилируются тем же build script из
+`gost-2-301.basic-sizes` и `gost-2-301.additional-sizes` каталога в статический
+`gost_formats.rs`. В runtime нет второй таблицы размеров или JSON-разбора
+для проверки формата. `gost::formats` обслуживает создание, смену формата,
+распознавание и проверку рамок книги. `gost.sheet.formats` отдаёт этот же каталог
+тонкому UI; два диалога разделяют один immutable cache, ошибка загрузки явная.
+
+Числовые отклонения и угловые/предельные размеры форматирует общий native
+render, не ГОСТ-обёртка. `DimStyle.suppress_zero_tolerances` хранится отдельно
+от DIMTZIN и сохраняется в CADCRAFT XDATA записи DIMSTYLE; новый ГОСТ-профиль
+включает её, native default оставляет выключенной.
+`GdtTol.projected` принадлежит отдельному отсеку допуска и компонуется общим
+`compose_frame`. ГОСТ-обёртка применяет его к первому значению; она не подменяет
+теоретически точные размеры длины/положения ошибочной строкой высоты.
+
+В ручной спецификации количество сохраняется JSON-числом либо «Техн.»;
+engine разрешает дробь/единицы только для материалов. Размеры граф и
+разбиение страниц остаются в engine, UI не вычисляет и не округляет
+количества. Для бумажной таблицы единицы выводятся в примечании.
+
+
 ### Граница с upstream
 
 Нативные команды сохраняют владение проверками параметров, транзакцией и Undo. Точки подключения ограничены реестром команд, post-command событием, точными парами COPY, подготовкой clipboard и двумя overrides (`layout.new`, `centermark`); бизнес-реализации и окна находятся в `extensions/*`, без обратных re-export. Feature-off CI проверяет сохранность нативного поведения и неизвестных данных DXF. Настройка бренда/пакетов отделена от этих инженерных модулей.
@@ -213,17 +234,44 @@ Prefilter замечает effective paper-unit изменения marked layout
 header fallback; unrelated model units не меняют explicit-mm sheets.
 
 При linked detached/imposed, одинаковом фактическом масштабе и без явной буквы
-канонический запрос включает `symmetry_axis` в native cap XY. `cadcraft-section/2`
-возвращает обязательный nullable report; анализируется ровно одна cap-область.
-Worker отражает native Region2 целиком, включая отверстия, и проверяет пустоту
-точной planar difference с bounded tolerance; выборочных точек/подгонки нет.
-Центр вычисляется по экстремумам native кривых; host проверяет его по общему
-`SectionCap::conservative_bounds`, без tessellation. Raw HLR quality не меняется.
-При подтверждённой симметрии используются native оси общего `gost::axes::AxisPattern`,
-без стрелок, букв и caption; наложенный результат не дублирует ось в source block.
-Изменение содержимого verified target block запрещено до EXPLODE, иначе сохранённый
-report мог бы ложно разрешать отсутствие стрелок. Source MOVE/Undo и orphan freeze
-сохраняют прежние правила. Это не B-Rep rebuild и не условность §7.9.
+канонический запрос включает `symmetry_axis` в native cap XY. `cadcraft-section/3`
+возвращает обязательные nullable `symmetry` и `axis_span_mm`; анализируется одна
+исходная деталь, в том числе несколько областей материала. Четыре поля symmetry
+сохраняют контракт существующей notation v3. Продольный размер оси берётся из
+native экстремумов, а не из проекции bbox или контрольного многоугольника.
+Worker проверяет полное отражение материала и отдельно всей отображаемой
+линейной геометрии; объединение заполненных контуров не скрывает внутренние линии.
+Соответствие кривых целиком подтверждается native planar Boolean,
+границами Bernstein или `Curve::proved_overlap`, без выборочных точек/подгонки.
+Неразрешённый native запрос — ошибка, а не догадка `symmetric:false`.
+Host проверяет центр и span по общему `Section::conservative_bounds` материала
+и дополнительных контуров, без tessellation. Raw HLR quality не меняется.
+Подтверждённая симметрия использует общий `gost::axes::AxisPattern`, без стрелок,
+букв и caption; наложенный результат не дублирует ось в source block.
+Изменение verified target block запрещено до EXPLODE. Source MOVE/Undo и
+orphan freeze сохраняют прежние правила; это не B-Rep rebuild (§7.11).
+
+`restore_axial_cavities` выводится из presentation: true для detached/imposed,
+false для cutaway. Отказаться от условия §7.9 подменой canonical flag нельзя.
+Native untrim восстанавливает только подтверждённые входные петли осевых полостей;
+half-space открытого листа даёт полные native-контуры в секущей плоскости.
+Исходное тело и материальные cap loops не изменяются. Coplanar source faces
+вычитаются native sheet Boolean с проверкой ancestry; новые края без origins
+остаются обычными границами материала.
+`Section.outlines` хранит native открытые/замкнутые цепочки с source-face provenance,
+`SectionCap.outline_omissions` — только диапазоны подавляемых отображаемых рёбер.
+HATCH остаётся исходным материалом. Общий doc validator проверяет диапазоны,
+ссылки и связность графа cap/outline; независимые части не принимаются за §7.9.
+IO проверяет оригинальные face IDs и aggregate counts/controls до wire decode.
+HLR получает оставшийся track allowance; фактические pieces/controls проверяются
+после native вызова до wire allocation. Сам native HLR выделяет внутренние
+piece vectors до возврата: жёсткая граница его внутренних allocations не заявлена.
+Для detached/imposed raw retained-body HLR остаётся аудиторскими данными,
+но не входит в геометрию чертежа (`retained_projection_drawn:false`).
+Host принимает только отдельно проверенные native caps/contours при intact
+closed imported source; raw sampled/uncertain/unsupported HLR не объявляется
+analytic и не переносится в блок. Обычные виды и cutaway сохраняют строгую
+проверку отображаемого HLR. Native ошибки операции всё равно возвращаются.
 
 
 `models::projections` хранит first-angle DAG в `SavedView.provenance.projection_link`
