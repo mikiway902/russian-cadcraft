@@ -455,6 +455,14 @@ fn dialog(app: &mut CadApp, ctx: &egui::Context, name: &str, open: &mut bool) ->
                                 };
                                 ui.label(format!("{} · {}", severity, finding["code"].as_str().unwrap_or("")));
                                 ui.label(crate::i18n::t(finding["message"].as_str().unwrap_or("")));
+                                if let Some(location) = finding["location"].as_str() {
+                                    ui.label(location);
+                                }
+                                ui.collapsing(crate::tl!("Details"), |ui| {
+                                    if let Ok(details) = serde_json::to_string_pretty(finding) {
+                                        ui.add(egui::Label::new(egui::RichText::new(details).monospace()).wrap());
+                                    }
+                                });
                                 if finding.get("handles").and_then(Value::as_array).is_some_and(|a| !a.is_empty())
                                     && ui.add_enabled(!report_stale, egui::Button::new(crate::tl!("Show finding"))).clicked()
                                 {
