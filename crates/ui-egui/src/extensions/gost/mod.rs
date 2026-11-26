@@ -447,6 +447,23 @@ fn dialog(app: &mut CadApp, ctx: &egui::Context, name: &str, open: &mut bool) ->
                             });
                         });
                     }
+                    if let Some(checks) = result["manualChecks"].as_array() {
+                        ui.separator();
+                        ui.heading(crate::tl!("Required manual review"));
+                        for (index, check) in checks.iter().enumerate() {
+                            ui.push_id(("manual", index), |ui| {
+                                ui.group(|ui| {
+                                    let status = match check["status"].as_str().unwrap_or("") {
+                                        "manual" => crate::tl!("Manual review"),
+                                        "unverified" => crate::tl!("Not verified"),
+                                        other => other,
+                                    };
+                                    ui.label(format!("{} · {}", status, check["code"].as_str().unwrap_or("")));
+                                    ui.label(crate::i18n::t(check["message"].as_str().unwrap_or("")));
+                                });
+                            });
+                        }
+                    }
                     if let Some(message) = result["message"].as_str() {
                         ui.label(crate::i18n::t(message));
                     }
