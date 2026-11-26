@@ -18,6 +18,48 @@ mod specification;
 mod standards;
 mod treatment;
 
+pub(super) const TOOLS: &[super::ToolGroup] = &[
+    (
+        "GOST Sheets",
+        &[],
+        &[
+            (crate::icons::Icon::Rectangle, "gost.sheet", "GOST Drawing Sheet"),
+            (crate::icons::Icon::AttDef, "gost.sheet.set", "GOST Sheet Properties"),
+            (crate::icons::Icon::Table, "gost.document", "GOST Document Properties"),
+            (crate::icons::Icon::Gear, "gost.setup", "GOST Drawing Setup"),
+            (crate::icons::Icon::Parameters, "gost.profile", "GOST Normative Profile"),
+        ],
+    ),
+    (
+        "GOST Annotations",
+        &[],
+        &[
+            (crate::icons::Icon::XLine, "gost.center", "GOST Center Axes"),
+            (crate::icons::Icon::Line, "gost.section", "GOST Cutting Plane"),
+            (crate::icons::Icon::Text, "gost.view", "GOST View Designation"),
+            (crate::icons::Icon::Hatch, "gost.hatch", "GOST Metal Hatch"),
+            (crate::icons::Icon::DimLinear, "gost.tolerance", "GOST Geometric Tolerance"),
+            (crate::icons::Icon::MLeader, "gost.roughness", "GOST Roughness"),
+            (crate::icons::Icon::Line, "gost.weld", "GOST Weld"),
+            (crate::icons::Icon::Circle, "gost.thread", "GOST Symbolic Thread"),
+            (crate::icons::Icon::MLeader, "gost.treatment", "GOST Local Treatment"),
+            (crate::icons::Icon::BlockEdit, "gost.symbol.edit", "Edit GOST Engineering Symbol"),
+        ],
+    ),
+    (
+        "GOST Documentation",
+        &[],
+        &[
+            (crate::icons::Icon::MText, "gost.requirements", "GOST Technical Requirements"),
+            (crate::icons::Icon::Table, "gost.specification", "GOST Specification"),
+            (crate::icons::Icon::MLeader, "gost.position", "GOST Position"),
+            (crate::icons::Icon::BlockCreate, "gost.fastener", "GOST Fastener"),
+            (crate::icons::Icon::Parameters, "gost.materials", "GOST Materials Catalog"),
+            (crate::icons::Icon::Search, "gost.check", "GOST Drawing Check"),
+        ],
+    ),
+];
+
 pub(super) const DESCRIPTOR: ExtensionDescriptor = ExtensionDescriptor {
     id: "gost",
     dialogs: &[

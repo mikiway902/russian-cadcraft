@@ -1484,6 +1484,9 @@
 	Reload materials	Перечитать каталог материалов
 	GOST Fastener	Стандартное изделие ГОСТ
 	GOST Local Treatment	Местная обработка по ГОСТ
+	GOST Sheets	ГОСТ: листы
+	GOST Annotations	ГОСТ: обозначения
+	GOST Documentation	ГОСТ: документация
 	Manual 2D indication only. Enter treatment properties explicitly and draw area boundaries yourself; no surfaces or properties are inferred.	Только ручное 2D-обозначение. Задайте свойства после обработки и начертите границы участка самостоятельно; поверхности и свойства не определяются автоматически.
 	Treatment properties (explicit text)	Свойства после обработки (заданный текст)
 	Leader offset from shelf junction (paper mm)	Смещение выноски от полки (мм на бумаге)

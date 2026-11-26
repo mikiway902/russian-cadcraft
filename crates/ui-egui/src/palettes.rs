@@ -184,7 +184,8 @@ pub fn toolsets(app: &mut CadApp, ui: &mut egui::Ui) {
             egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
                 ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
                 let groups: &[(&str, &[Tool], &[Tool])] = if app.ui.toolset_tab == "Drafting" { DRAFTING } else { MODELING };
-                for (name, large, small) in groups {
+                let extension_groups = if app.ui.toolset_tab == "Drafting" { crate::extensions::drafting_tools() } else { &[] };
+                for (name, large, small) in extension_groups.iter().chain(groups) {
                     let collapsed = app.ui.collapsed_groups.iter().any(|g| g == name);
                     // Header.
                     let (hr, hresp) = ui.allocate_exact_size(vec2(ui.available_width(), 22.0), Sense::click());
@@ -216,7 +217,7 @@ pub fn toolsets(app: &mut CadApp, ui: &mut egui::Ui) {
                         ui.label(crate::tl!("Show in Tool Sets"));
                         for (_, cmd, tip) in large.iter().chain(small.iter()) {
                             let mut shown = !hidden(cmd);
-                            if ui.checkbox(&mut shown, *tip).changed() {
+                            if ui.checkbox(&mut shown, crate::i18n::t(tip)).changed() {
                                 tool_visible = Some((cmd.to_string(), shown));
                             }
                         }
