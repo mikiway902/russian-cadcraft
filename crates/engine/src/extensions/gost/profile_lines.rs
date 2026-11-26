@@ -10,7 +10,7 @@ const MAX_VISITS: usize = 20_000;
 pub(super) fn check_override(d: &Drawing, entity: &Entity, policy: &Drafting, findings: &mut Vec<Value>) {
     let common = &entity.common;
     let Some(&(_, expected_type, thick)) = LAYERS.iter().find(|(name, _, _)| common.layer.eq_ignore_ascii_case(name)) else { return };
-    let width = if thick { policy.outline_width_mm100 } else { u16::from(policy.thin_width_mm100) };
+    let width = thick.mm100(policy);
     if (common.linetype.eq_ignore_ascii_case("ByLayer") || common.linetype.eq_ignore_ascii_case(expected_type))
         && (common.lineweight == Lineweight::ByLayer || common.lineweight == Lineweight::Mm100(width))
         && common.ltscale == 1.0
@@ -169,7 +169,7 @@ impl<'a> Check<'a, '_> {
             return;
         }
         let Some(&(_, expected_type, thick)) = LAYERS.iter().find(|(name, _, _)| name.eq_ignore_ascii_case(layer_name)) else { return };
-        let expected_width = if thick { self.policy.outline_width_mm100 } else { u16::from(self.policy.thin_width_mm100) };
+        let expected_width = thick.mm100(self.policy);
         let width = match weight {
             Lineweight::Mm100(width) => width,
             _ => match self.d.header.i64("LWDEFAULT", 25) {

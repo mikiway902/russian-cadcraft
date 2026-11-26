@@ -26,21 +26,39 @@ const DEFAULT_FONT: &str = cadcraft_fonts::GOST_FONT;
 // sizes finite and useful, and reject hostile/underflowing scales before any edit.
 const MIN_SCALE: f64 = 1e-6;
 const MAX_SCALE: f64 = 1e6;
-const LAYERS: &[(&str, &str, bool)] = &[
-    ("GOST-OUTLINE", "Continuous", true),
-    ("GOST-THIN", "Continuous", false),
-    ("GOST-HIDDEN", "GOST-HIDDEN", false),
-    ("GOST-CENTER", "GOST-CENTER", false),
-    ("GOST-HATCH", "Continuous", false),
-    ("GOST-TEXT", "Continuous", false),
-    ("GOST-DIM", "Continuous", false),
-    ("GOST-FRAME", "Continuous", true),
-    ("GOST-SECTION", "Continuous", true),
+#[derive(Clone, Copy)]
+enum LayerWidth {
+    Outline,
+    Thin,
+    Treatment,
+}
+impl LayerWidth {
+    fn mm100(self, policy: &Drafting) -> u16 {
+        match self {
+            Self::Outline => policy.outline_width_mm100,
+            Self::Thin => u16::from(policy.thin_width_mm100),
+            // Table 1 row 6: s/2…2s/3. Round upward in hundredths of mm.
+            Self::Treatment => policy.outline_width_mm100.div_ceil(2),
+        }
+    }
+}
+const LAYERS: &[(&str, &str, LayerWidth)] = &[
+    ("GOST-OUTLINE", "Continuous", LayerWidth::Outline),
+    ("GOST-THIN", "Continuous", LayerWidth::Thin),
+    ("GOST-HIDDEN", "GOST-HIDDEN", LayerWidth::Thin),
+    ("GOST-CENTER", "GOST-CENTER", LayerWidth::Thin),
+    ("GOST-HATCH", "Continuous", LayerWidth::Thin),
+    ("GOST-TEXT", "Continuous", LayerWidth::Thin),
+    ("GOST-DIM", "Continuous", LayerWidth::Thin),
+    ("GOST-FRAME", "Continuous", LayerWidth::Outline),
+    ("GOST-SECTION", "Continuous", LayerWidth::Outline),
+    ("GOST-TREATMENT", "GOST-TREATMENT", LayerWidth::Treatment),
 ];
 const LINETYPES: &[(&str, &str, &[f64])] = &[
     ("GOST-HIDDEN", "ESKD hidden: 4 mm dash, 2 mm gap", &[4.0, -2.0]),
     ("GOST-CENTER", "ESKD centre: 15/3/1/3 mm", &[15.0, -3.0, 1.0, -3.0]),
     ("GOST-PHANTOM", "ESKD thin double-chain: 15/3/1/3/1/3 mm", &[15.0, -3.0, 1.0, -3.0, 1.0, -3.0]),
+    ("GOST-TREATMENT", "ESKD treatment chain: 5/3.5/point/3.5 mm", &[5.0, -3.5, 0.0, -3.5]),
 ];
 
 pub(super) fn specs() -> Vec<CommandSpec> {
@@ -177,7 +195,7 @@ pub(super) fn configure(d: &mut Drawing, font: &str, scale: f64, model_preset: b
         d.linetypes.push(Linetype::continuous());
     }
     for &(name, linetype, thick) in LAYERS {
-        let width = if thick { policy.outline_width_mm100 } else { u16::from(policy.thin_width_mm100) };
+        let width = thick.mm100(policy);
         let expected = || Layer { name: name.into(), linetype: linetype.into(), lineweight: Lineweight::Mm100(width), ..Layer::default() };
         if let Some(record) = d.layer_mut(name) {
             if model_preset {
@@ -534,7 +552,7 @@ fn run_check(s: &mut Session, _p: &Value) -> Result<Value> {
         );
     }
     for &(name, linetype, thick) in LAYERS {
-        let width = if thick { policy.outline_width_mm100 } else { u16::from(policy.thin_width_mm100) };
+        let width = thick.mm100(policy);
         if let Some(layer) = d.layer(name)
             && (layer.color != Color::Index(7)
                 || layer.linetype != linetype
