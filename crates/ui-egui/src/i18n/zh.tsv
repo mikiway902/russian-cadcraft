@@ -1525,6 +1525,8 @@ menu	View	视图
 	Zone	分区
 	Report file	报告文件
 	Export JSON report	导出 JSON 报告
+	Export CSV / XLSX	导出 CSV / XLSX
+	Export uses saved specification rows. Apply edits before exporting.	导出已保存的明细表行。请先应用编辑再导出。
 	GOST Geometric Tolerance	GOST 几何公差
 	GOST Metal Hatch	GOST 金属剖面线
 	GOST Normative Profile	GOST 标准配置

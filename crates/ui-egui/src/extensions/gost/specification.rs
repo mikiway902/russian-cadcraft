@@ -134,6 +134,8 @@ pub(super) fn dialog(app: &mut CadApp, ctx: &egui::Context, open: &mut bool) -> 
     let mut load = false;
     let mut apply = false;
     let mut close = false;
+    let mut export_path = temp::<String>(ctx, "gost_specification_export_path").unwrap_or_else(|| "specification.xlsx".into());
+    let mut export = false;
     egui::Window::new(crate::tl!("GOST Specification"))
         .id(egui::Id::unique("gostspecification"))
         .open(open)
@@ -152,6 +154,14 @@ pub(super) fn dialog(app: &mut CadApp, ctx: &egui::Context, open: &mut bool) -> 
                         st.result = None;
                     }
                 });
+                ui.horizontal(|ui| {
+                    ui.label(crate::tl!("Report file"));
+                    ui.text_edit_singleline(&mut export_path);
+                    if ui.add_enabled(!st.handle.is_empty() && !editor.conflict, egui::Button::new(crate::tl!("Export CSV / XLSX"))).clicked() {
+                        export = true;
+                    }
+                });
+                ui.small(crate::tl!("Export uses saved specification rows. Apply edits before exporting."));
                 ui.horizontal(|ui| {
                     ui.label(crate::tl!("Layout name"));
                     ui.add_enabled(st.handle.is_empty(), egui::TextEdit::singleline(&mut st.layout));
@@ -297,6 +307,13 @@ pub(super) fn dialog(app: &mut CadApp, ctx: &egui::Context, open: &mut bool) -> 
             Err(e) => st.error = Some(e),
         }
     }
+    if export {
+        match app.run("gost.specification.export", json!({"handle":st.handle,"path":export_path})) {
+            Ok(_) => st.error = None,
+            Err(e) => st.error = Some(e),
+        }
+    }
+    set_temp(ctx, "gost_specification_export_path", export_path);
     if close {
         *open = false;
     }

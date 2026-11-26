@@ -1167,3 +1167,15 @@
   до/после идентичен. Screenshot: `norm-export-dialog.png`. GUI закрыт штатно.
 - Clippy engine/UI all-targets -D warnings и desktop/CLI build прошли.
 - WASM delivery использует существующий host hook; браузерный runtime не проверен.
+
+### CSV/XLSX спецификации — проверено
+- Добавлена команда `gost.specification.export {handle,path}` для CSV/XLSX
+  из актуальных неразбитых строк; экспорт не требует 3D-источника.
+- Native CLI создал `target/spec-exchange.csv` и `.xlsx`.
+  Независимый разбор CSV и ZIP/XML XLSX подтвердил `Масло; марка "А"`,
+  `0,125`, `кг`; формулы в XLSX отсутствуют, ячейки записаны как текст.
+- Русский GUI 18089: кнопка экспорта записала `target/spec-gui.xlsx`.
+  Независимый ZIP/XML-разбор подтвердил `Масло`, `0,125`, `кг`;
+  полный drawing.inspect до/после идентичен. Прочитан `target/spec-export-ui.png`.
+  GUI закрыт штатно. Desktop build и engine/UI clippy all-targets прошли.
+- Запись отчёта нормоконтроля переведена на существующий atomic writer.

@@ -1065,6 +1065,8 @@
 	Units	Единицы измерения
 	Report file	Файл отчёта
 	Export JSON report	Экспорт отчёта JSON
+	Export CSV / XLSX	Экспорт CSV / XLSX
+	Export uses saved specification rows. Apply edits before exporting.	Экспортируются сохранённые строки спецификации. Перед экспортом примените изменения.
 	GOST Drawing Check	Проверка оформления по ГОСТ
 	GOST Center Axes	Осевые линии по ГОСТ
 	GOST Cutting Plane	Обозначение секущей плоскости

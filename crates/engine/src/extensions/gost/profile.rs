@@ -63,7 +63,7 @@ fn export_check(s: &mut Session, p: &Value) -> Result<Value> {
     let report = run_check(s, &json!({}))?;
     let bytes = serde_json::to_vec_pretty(&report).map_err(|e| bad("gost.check.export", e.to_string()))?;
     #[cfg(not(target_arch = "wasm32"))]
-    std::fs::write(path, &bytes).map_err(|e| bad("gost.check.export", format!("{path}: {e}")))?;
+    crate::atomic_write::write_atomic(std::path::Path::new(path), &bytes).map_err(|e| bad("gost.check.export", format!("{path}: {e}")))?;
     #[cfg(target_arch = "wasm32")]
     {
         let deliver = crate::cmd::file::deliver().ok_or_else(|| bad("gost.check.export", "file delivery unavailable"))?;
