@@ -8,6 +8,7 @@ use serde_json::{Value, json};
 const MAX_VISITS: usize = 20_000;
 
 pub(super) fn check_override(d: &Drawing, entity: &Entity, policy: &Drafting, findings: &mut Vec<Value>) {
+    check_treatment_endpoint(d, entity, findings);
     let common = &entity.common;
     let Some(&(_, expected_type, thick)) = LAYERS.iter().find(|(name, _, _)| common.layer.eq_ignore_ascii_case(name)) else { return };
     let width = thick.mm100(policy);
@@ -30,6 +31,59 @@ pub(super) fn check_override(d: &Drawing, entity: &Entity, policy: &Drafting, fi
         "actual":{"linetype":common.linetype,"lineweight":common.lineweight,"ltscale":common.ltscale},
         "expected":{"linetype":expected_type,"lineweightMm100":width,"ltscale":1},
         "space":space,"handles":[entity.handle.hex()]
+    }));
+}
+
+// Deliberately limited to direct planar LINEs on fixed paper-mm layouts.
+// No assumption about viewport scale, nested transforms or semantic surface ownership.
+fn check_treatment_endpoint(d: &Drawing, entity: &Entity, findings: &mut Vec<Value>) {
+    let common = &entity.common;
+    if findings.len() >= MAX_FINDINGS || !common.layer.eq_ignore_ascii_case("GOST-TREATMENT") {
+        return;
+    }
+    let EntityKind::Line(line) = &entity.kind else { return };
+    let Some(layout) = d.layouts.iter().find(|layout| layout.entities.contains(entity.handle)) else { return };
+    let page = &layout.page;
+    if !page.paper_mm || page.scale_to_fit || page.scale != 1.0 || (line.a.z - line.b.z).abs() > 1e-9 {
+        return;
+    }
+    let name = if common.linetype.eq_ignore_ascii_case("ByLayer") {
+        d.layer(&common.layer).map(|layer| layer.linetype.as_str()).unwrap_or("")
+    } else {
+        common.linetype.as_str()
+    };
+    if !name.eq_ignore_ascii_case("GOST-TREATMENT") {
+        return;
+    }
+    let Some(pattern) = d.linetype(name) else { return };
+    if pattern.pattern.len() != 4 || pattern.pattern.iter().any(|dash| dash.text.is_some() || dash.shape.is_some()) {
+        return;
+    }
+    if pattern.pattern[0].length <= 0.0 || pattern.pattern[1].length >= 0.0 || pattern.pattern[2].length != 0.0 || pattern.pattern[3].length >= 0.0 {
+        return;
+    }
+    let scale = common.ltscale * d.header.f64("LTSCALE", 1.0);
+    let period = pattern.pattern_length() * scale;
+    let length = line.a.xy().dist(line.b.xy());
+    if !scale.is_finite() || scale <= 0.0 || !period.is_finite() || period <= 1e-12 || !length.is_finite() || length <= 1e-12 || length / period > 50_000.0 {
+        return;
+    }
+    let mut phase = length % period;
+    // Exactly one period ends after the final gap, not inside the next dash:
+    // the renderer emits no positive-length run starting at the endpoint.
+    if phase <= 1e-9 {
+        phase = period;
+    }
+    let dash = pattern.pattern[0].length * scale;
+    if dash > 0.0 && phase <= dash + 1e-9 {
+        return;
+    }
+    findings.push(json!({
+        "severity":"warning","code":"line.treatmentEndpoint","location":format!("entity:{}",entity.handle.hex()),
+        "space":layout.name,"handles":[entity.handle.hex()],
+        "message":"The treatment boundary ends outside a dash of its current pattern. Adjust the endpoint or pattern and review the final PDF; intersections and other curve types are not checked here.",
+        "actual":{"lengthMm":length,"patternPeriodMm":period,"endPhaseMm":phase},
+        "expected":{"endpoint":"inside a nonzero dash","scope":"direct planar LINE on fixed paper-mm layout"}
     }));
 }
 
@@ -276,6 +330,31 @@ mod tests {
         assert_eq!(report["findingsTruncated"], true);
         assert_eq!(report["automaticChecksPassed"], false);
         assert_eq!(s.doc().unwrap(), &before);
+    }
+
+    #[test]
+    fn treatment_endpoints_report_gaps_and_dots_without_mutation() {
+        let mut s = crate::extensions::new_session();
+        s.execute("layout.set", &json!({"name":"GOST1"})).unwrap();
+        let result = s.execute("line", &json!({"points":[[20,100],[80,100]]})).unwrap();
+        let h = Handle::parse_hex(result["handles"][0].as_str().unwrap()).unwrap();
+        for (length, scale, expected) in [(60.0, 1.0, true), (53.0, 1.0, false), (56.5, 1.0, true), (5.0, 1.0, false), (26.5, 0.5, false)] {
+            s.doc_mut().unwrap().modify_entity(h, |e| {
+                e.common.layer = "GOST-TREATMENT".into();
+                e.common.ltscale = scale;
+                let EntityKind::Line(line) = &mut e.kind else { panic!("line required") };
+                line.b.x = line.a.x + length;
+            }).unwrap();
+            let before = s.doc().unwrap().clone();
+            let report = super::super::run_check(&mut s, &json!({})).unwrap();
+            let found = report["findings"].as_array().unwrap().iter().find(|f| f["code"] == "line.treatmentEndpoint");
+            assert_eq!(found.is_some(), expected, "length={length}, scale={scale}");
+            if let Some(finding) = found {
+                assert_eq!(finding["handles"], json!([h.hex()]));
+                assert_eq!(finding["space"], "GOST1");
+            }
+            assert_eq!(s.doc().unwrap(), &before);
+        }
     }
 }
 
