@@ -994,6 +994,11 @@ fn save_reporting(s: &mut Session, p: &Value, run: fn(&mut Session, &Value) -> R
     if r.get("path").and_then(Value::as_str).is_some_and(is_drawing_file) {
         report_fonts(s, &mut r);
     }
+    if r.get("path").and_then(Value::as_str).and_then(|path| std::path::Path::new(path).extension()).and_then(|ext| ext.to_str())
+        .is_some_and(|ext| ["pdf", "svg", "png"].iter().any(|format| ext.eq_ignore_ascii_case(format)))
+    {
+        super::exchange::report_appearance_only(s, &mut r);
+    }
     Ok(r)
 }
 
