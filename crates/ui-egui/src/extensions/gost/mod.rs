@@ -427,6 +427,15 @@ fn dialog(app: &mut CadApp, ctx: &egui::Context, name: &str, open: &mut bool) ->
                 if name == "gostcheck"
                     && let Some(findings) = result.get("findings").and_then(Value::as_array)
                 {
+                    if let (Some(errors), Some(warnings)) = (result["errors"].as_u64(), result["warnings"].as_u64()) {
+                        ui.label(crate::tf!("Errors: {errors}; warnings: {warnings}", errors = errors, warnings = warnings));
+                    }
+                    if result["findingsTruncated"].as_bool() == Some(true) {
+                        ui.colored_label(
+                            ui.visuals().warn_fg_color,
+                            crate::tl!("Inspection is incomplete: analysis or report limits were reached. Review the unchecked geometry manually."),
+                        );
+                    }
                     for (index, finding) in findings.iter().enumerate() {
                         ui.push_id(index, |ui| {
                             ui.group(|ui| {
