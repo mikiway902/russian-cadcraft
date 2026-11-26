@@ -315,6 +315,7 @@ fn dialog(app: &mut CadApp, ctx: &egui::Context, name: &str, open: &mut bool) ->
     if name == "gostcheck" && st.result.is_none() && st.error.is_none() {
         action = Some(("gost.check", json!({})));
     }
+    let report_stale = name == "gostcheck" && st.result.is_some() && st.revision != revision;
     let title = match name {
         "gostsheet" => crate::tl!("GOST Drawing Sheet"),
         "gostcheck" => crate::tl!("GOST Drawing Check"),
@@ -427,6 +428,12 @@ fn dialog(app: &mut CadApp, ctx: &egui::Context, name: &str, open: &mut bool) ->
                 if name == "gostcheck"
                     && let Some(findings) = result.get("findings").and_then(Value::as_array)
                 {
+                    if report_stale {
+                        ui.colored_label(
+                            ui.visuals().warn_fg_color,
+                            crate::tl!("The drawing changed after this report. Run the check again before navigating to findings; JSON export always runs a fresh check."),
+                        );
+                    }
                     if let (Some(errors), Some(warnings)) = (result["errors"].as_u64(), result["warnings"].as_u64()) {
                         ui.label(crate::tf!("Errors: {errors}; warnings: {warnings}", errors = errors, warnings = warnings));
                     }
@@ -449,7 +456,7 @@ fn dialog(app: &mut CadApp, ctx: &egui::Context, name: &str, open: &mut bool) ->
                                 ui.label(format!("{} · {}", severity, finding["code"].as_str().unwrap_or("")));
                                 ui.label(crate::i18n::t(finding["message"].as_str().unwrap_or("")));
                                 if finding.get("handles").and_then(Value::as_array).is_some_and(|a| !a.is_empty())
-                                    && ui.button(crate::tl!("Show finding")).clicked()
+                                    && ui.add_enabled(!report_stale, egui::Button::new(crate::tl!("Show finding"))).clicked()
                                 {
                                     action = Some(("gost.check.show", json!({"space":finding["space"],"handles":finding["handles"]})));
                                 }
@@ -494,6 +501,9 @@ fn dialog(app: &mut CadApp, ctx: &egui::Context, name: &str, open: &mut bool) ->
                     st.result = Some(v["report"].clone());
                 } else if cmd != "gost.check.show" {
                     st.result = Some(v);
+                }
+                if cmd != "gost.check.show" {
+                    st.revision = app.session.state().map_or(0, |s| s.revision);
                 }
                 st.error = None;
                 // Keep the sheet report visible: it includes limitations and font warnings.

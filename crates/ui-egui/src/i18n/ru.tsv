@@ -1851,6 +1851,7 @@
 	Verify GOST R 2.104-2023 title-block fields and sheet/form selection, GOST R 2.109-2023 document requirements, paper scale, printed widths/dash lengths, font substitution, plot-style/viewport overrides and all non-dimension annotation geometry.	Проверьте графы основной надписи и выбор листа/формы по ГОСТ Р 2.104-2023, требования к документу по ГОСТ Р 2.109-2023, масштаб на бумаге, напечатанные толщины линий и длины штрихов, замену шрифта, переопределения стилей печати/видовых экранов и геометрию всех неразмерных обозначений.
 	Errors: {errors}; warnings: {warnings}	Ошибок: {errors}; предупреждений: {warnings}
 	Inspection is incomplete: analysis or report limits were reached. Review the unchecked geometry manually.	Проверка неполная: достигнуты ограничения анализа или отчёта. Проверьте неохваченную геометрию вручную.
+	The drawing changed after this report. Run the check again before navigating to findings; JSON export always runs a fresh check.	После формирования отчёта чертёж изменился. Повторите проверку перед переходом к замечаниям; экспорт JSON всегда выполняет новую проверку.
 	Manual 2D indication only. Enter treatment properties explicitly and draw area boundaries yourself; no surfaces or properties are inferred.	Только ручное 2D-обозначение. Задайте свойства после обработки и начертите границы участка самостоятельно; поверхности и свойства не определяются автоматически.
 	Treatment properties (explicit text)	Свойства после обработки (заданный текст)
 	Leader offset from shelf junction (paper mm)	Смещение выноски от полки (мм на бумаге)
