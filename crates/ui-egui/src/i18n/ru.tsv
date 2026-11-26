@@ -1487,6 +1487,15 @@
 	GOST Sheets	ГОСТ: листы
 	GOST Annotations	ГОСТ: обозначения
 	GOST Documentation	ГОСТ: документация
+	Keyboard Shortcuts	Горячие клавиши
+	Press the keys	Нажмите сочетание клавиш
+	Needs Ctrl, Alt or a function key	Нужны Ctrl, Alt или функциональная клавиша
+	Replaces the shortcut of {commands}	Заменяет сочетание команд: {commands}
+	Back to CADCraft's shortcut	Вернуть исходное сочетание CADCraft
+	Reset to Defaults	Сбросить все назначения
+	A shortcut you give wins over CADCraft's own. Changes apply at once and are kept for next time.	Назначенные сочетания заменяют исходные. Изменения действуют сразу и сохраняются для следующего запуска.
+	Show in Tool Sets	Показывать в наборах инструментов
+	Show GOST Finding	Показать замечание нормоконтроля
 	Manual 2D indication only. Enter treatment properties explicitly and draw area boundaries yourself; no surfaces or properties are inferred.	Только ручное 2D-обозначение. Задайте свойства после обработки и начертите границы участка самостоятельно; поверхности и свойства не определяются автоматически.
 	Treatment properties (explicit text)	Свойства после обработки (заданный текст)
 	Leader offset from shelf junction (paper mm)	Смещение выноски от полки (мм на бумаге)
