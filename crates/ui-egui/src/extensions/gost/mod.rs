@@ -137,7 +137,7 @@ struct State {
     layout: String,
     format: String,
     landscape: bool,
-    continuation: bool,
+    form: String,
     automatic: bool,
     font: String,
     scale: f64,
@@ -157,7 +157,7 @@ fn initial(app: &mut CadApp) -> State {
         layout,
         format: "A4".into(),
         landscape: false,
-        continuation: false,
+        form: "1".into(),
         automatic: true,
         font: d.and_then(|d| d.text_style("GOST")).map_or_else(|| cadcraft_fonts::GOST_FONT.into(), |s| s.font.clone()),
         scale: d.and_then(|d| d.dim_style("GOST")).map_or(1.0, |s| s.scale),
@@ -196,15 +196,28 @@ fn sheet_params(st: &State, continuation: bool) -> Value {
             !v.trim().is_empty()
                 && (!continuation || matches!(*k, "DESIGNATION" | "VERSION" | "SHEET"))
                 && (!st.automatic || !matches!(*k, "SHEET" | "SHEETS"))
+                && (st.automatic || st.form != "2" || !matches!(*k, "MATERIAL" | "MASS" | "SCALE"))
         })
         .map(|(k, v)| ((*k).into(), json!(v.trim())))
         .collect();
     let mut params = json!({"layout":st.layout.trim(),"format":st.format,"landscape":st.landscape,
         "automatic":st.automatic,"font":st.font.trim(),"fields":fields});
     if !st.automatic {
-        params["form"] = json!(if continuation { "2a" } else { "1" });
+        params["form"] = json!(st.form);
     }
     params
+}
+
+fn form_selector(ui: &mut egui::Ui, id: &str, form: &mut String) {
+    craft_ui::ComboBox::from_id_salt(id).selected_text(form.as_str()).show_ui(ui, |ui| {
+        for (code, label) in [
+            ("1", crate::tl!("First drawing sheet: form 1, 185 × 55 mm")),
+            ("2", crate::tl!("First text-document sheet: form 2, 185 × 40 mm")),
+            ("2a", crate::tl!("Continuation sheet: form 2a, 185 × 15 mm")),
+        ] {
+            ui.selectable_value(form, code.to_string(), label);
+        }
+    });
 }
 
 fn field_label(tag: &str) -> &str {
@@ -313,14 +326,11 @@ fn dialog(app: &mut CadApp, ctx: &egui::Context, name: &str, open: &mut bool) ->
                     ui.checkbox(&mut st.landscape, crate::tl!("Landscape"));
                 });
                 ui.checkbox(&mut st.automatic, crate::tl!("Automatic drawing-book sheet"));
-                let mut continuation = if st.automatic { st.automatic_continuation.unwrap_or(false) } else { st.continuation };
                 ui.add_enabled_ui(!st.automatic, |ui| {
-                    ui.checkbox(&mut continuation, crate::tl!("Continuation sheet (form 2a)"));
+                    form_selector(ui, "gost_new_form", &mut st.form);
                 });
-                if !st.automatic {
-                    st.continuation = continuation;
-                }
-                ui.label(crate::tl!("First drawing sheet: form 1, 185 × 55 mm. Continuation: form 2a, 185 × 15 mm."));
+                let continuation = if st.automatic { st.automatic_continuation.unwrap_or(false) } else { st.form == "2a" };
+                ui.label(crate::tl!("Independent text-document sheets use form 2, 185 × 40 mm."));
                 ui.separator();
                 egui::Grid::new("gost_title_fields").num_columns(2).show(ui, |ui| {
                     for (tag, value) in &mut st.fields {
@@ -328,6 +338,9 @@ fn dialog(app: &mut CadApp, ctx: &egui::Context, name: &str, open: &mut bool) ->
                             continue;
                         }
                         if continuation && !matches!(*tag, "DESIGNATION" | "VERSION" | "SHEET") {
+                            continue;
+                        }
+                        if !st.automatic && st.form == "2" && matches!(*tag, "MATERIAL" | "MASS" | "SCALE") {
                             continue;
                         }
                         let l = ui.label(field_label(tag));
@@ -437,5 +450,36 @@ mod tests {
             assert_eq!(first["fields"][tag], format!("Значение {tag}"));
         }
         assert_eq!(initial(&mut app).automatic_continuation, Some(true));
+    }
+
+    #[test]
+    fn text_first_sheet_creation_exposes_editable_text_document_fields() {
+        let mut app = CadApp::new(cadcraft_engine::Session::new(), crate::Services::default());
+        let mut st = initial(&mut app);
+        st.layout = "Записка".into();
+        st.automatic = false;
+        st.form = "2".into();
+        for (tag, value) in &mut st.fields {
+            *value = match *tag {
+                "TITLE" => "Пояснительная записка",
+                "DESIGNATION" => "АБВГ.001 ПЗ",
+                "SHEETS" => "3",
+                "MATERIAL" | "MASS" | "SCALE" => "не для формы 2",
+                _ => "",
+            }
+            .into();
+        }
+        let result = app.run("gost.sheet", sheet_params(&st, false)).unwrap();
+        assert_eq!(result["form"], "2");
+        let report = app.run("gost.document", json!({})).unwrap();
+        let sheet = report["sheets"].as_array().unwrap().iter().find(|s| s["layout"] == "Записка").unwrap();
+        assert_eq!(sheet["form"], "2");
+        assert_eq!(sheet["automatic"], false);
+        assert_eq!(sheet["fields"]["TITLE"], "Пояснительная записка");
+        assert_eq!(sheet["fields"]["SHEETS"], "3");
+        for tag in ["MATERIAL", "MASS", "SCALE", "DESIGNATION_TOP"] {
+            assert!(sheet["fields"].get(tag).is_none());
+        }
+        assert_eq!(initial(&mut app).automatic_continuation, Some(false));
     }
 }

@@ -1,5 +1,5 @@
 //! Book properties edit the same authoritative engine records used by CLI/MCP.
-use super::{Editor, sheet_formats};
+use super::{Editor, form_selector, sheet_formats};
 use crate::CadApp;
 use crate::managers::{Action, no_drawing, set_temp, temp};
 use egui::vec2;
@@ -14,6 +14,7 @@ struct State {
     format: String,
     landscape: bool,
     automatic: bool,
+    form: String,
     common: BTreeMap<String, String>,
     local: BTreeMap<String, String>,
     error: Option<String>,
@@ -29,6 +30,7 @@ fn selected(st: &mut State) {
         st.format = sheet["format"].as_str().unwrap_or("A4").into();
         st.landscape = sheet["landscape"].as_bool().unwrap_or(false);
         st.automatic = sheet["automatic"].as_bool().unwrap_or(true);
+        st.form = sheet["form"].as_str().unwrap_or("1").into();
         st.local = read_fields(&sheet["fields"]);
     }
 }
@@ -113,6 +115,7 @@ fn editor_state(app: &mut CadApp, ctx: &egui::Context, name: &str) -> Option<(St
                 format: "A4".into(),
                 landscape: false,
                 automatic: true,
+                form: "1".into(),
                 common: BTreeMap::new(),
                 local: BTreeMap::new(),
                 error: None,
@@ -136,6 +139,26 @@ fn editor_state(app: &mut CadApp, ctx: &egui::Context, name: &str) -> Option<(St
         editor.accept(revision, &st);
     }
     Some((st, editor))
+}
+
+fn sheet_params(st: &State) -> Value {
+    let fields: BTreeMap<_, _> = st
+        .local
+        .iter()
+        .filter(|(k, _)| {
+            k.as_str() == "SCALE"
+                || k.starts_with("REV")
+                || k.contains("INVENTORY")
+                || k.as_str() == "COPIED_BY"
+                || (!st.automatic && k.as_str() != "FORMAT")
+        })
+        .map(|(k, v)| (k.clone(), v.clone()))
+        .collect();
+    let mut params = json!({"layout":st.selected,"format":st.format,"landscape":st.landscape,"automatic":st.automatic,"fields":fields});
+    if !st.automatic {
+        params["form"] = json!(st.form);
+    }
+    params
 }
 
 pub(super) fn dialog(app: &mut CadApp, ctx: &egui::Context, name: &str, open: &mut bool) -> Action {
@@ -212,6 +235,9 @@ pub(super) fn dialog(app: &mut CadApp, ctx: &egui::Context, name: &str, open: &m
                 }
                 ui.checkbox(&mut st.automatic, crate::tl!("Automatic drawing-book sheet"));
                 ui.label(crate::tl!("Turning automatic mode off makes this an independent sheet, excluded from book numbering."));
+                ui.add_enabled_ui(!st.automatic, |ui| {
+                    form_selector(ui, "gost_existing_form", &mut st.form);
+                });
                 egui::Grid::new("gost_local_fields").num_columns(2).show(ui, |ui| {
                     for (tag, value) in &mut st.local {
                         let local = tag == "SCALE"
@@ -228,22 +254,7 @@ pub(super) fn dialog(app: &mut CadApp, ctx: &egui::Context, name: &str, open: &m
                     }
                 });
                 if ui.add_enabled(!editor.conflict && formats.is_ok(), egui::Button::new(crate::tl!("Apply sheet properties"))).clicked() {
-                    let fields: BTreeMap<_, _> = st
-                        .local
-                        .iter()
-                        .filter(|(k, _)| {
-                            k.as_str() == "SCALE"
-                                || k.starts_with("REV")
-                                || k.contains("INVENTORY")
-                                || k.as_str() == "COPIED_BY"
-                                || (!st.automatic && k.as_str() != "FORMAT")
-                        })
-                        .map(|(k, v)| (k.clone(), v.clone()))
-                        .collect();
-                    action = Some((
-                        "gost.sheet.set",
-                        json!({"layout":st.selected,"format":st.format,"landscape":st.landscape,"automatic":st.automatic,"fields":fields}),
-                    ));
+                    action = Some(("gost.sheet.set", sheet_params(&st)));
                 }
                 ui.horizontal(|ui| {
                     if ui.button(crate::tl!("Show sheet")).clicked() {
@@ -358,5 +369,41 @@ mod tests {
         assert!(editor.conflict);
         assert_eq!(st.selected, "Лист Б");
         assert_eq!(st.local["SCALE"], "1:5");
+    }
+
+    #[test]
+    fn independent_text_form_edits_and_form_changes_reach_native_sheet_geometry() {
+        let mut app = CadApp::new(cadcraft_engine::Session::new(), crate::Services::default());
+        app.run("gost.sheet", json!({"layout":"Text","form":"2","fields":{"TITLE":"Записка","SHEETS":"3"}})).unwrap();
+        let ctx = egui::Context::default();
+        let (mut st, _) = editor_state(&mut app, &ctx, "gostsheetproperties").unwrap();
+        assert_eq!(st.form, "2");
+        assert!(!st.automatic);
+        st.local.insert("TITLE".into(), "Новая записка".into());
+        st.local.insert("SHEETS".into(), "4".into());
+        st.format = "A3".into();
+        st.landscape = true;
+        app.run("gost.sheet.set", sheet_params(&st)).unwrap();
+        refresh(&mut app, &mut st);
+        assert_eq!(st.form, "2");
+        assert_eq!(st.local["TITLE"], "Новая записка");
+        assert_eq!(st.local["SHEETS"], "4");
+        assert!(!st.local.contains_key("DESIGNATION_TOP"));
+        st.form = "2a".into();
+        app.run("gost.sheet.set", sheet_params(&st)).unwrap();
+        refresh(&mut app, &mut st);
+        assert_eq!(st.form, "2a");
+        assert!(!st.local.contains_key("TITLE"));
+        st.form = "2".into();
+        app.run("gost.sheet.set", sheet_params(&st)).unwrap();
+        refresh(&mut app, &mut st);
+        assert_eq!(st.form, "2");
+        assert_eq!(st.local["TITLE"], "Новая записка");
+        app.session.undo().unwrap();
+        refresh(&mut app, &mut st);
+        assert_eq!(st.form, "2a");
+        app.session.redo().unwrap();
+        refresh(&mut app, &mut st);
+        assert_eq!(st.form, "2");
     }
 }

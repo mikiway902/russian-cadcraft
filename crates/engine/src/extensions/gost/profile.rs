@@ -16,6 +16,10 @@ use super::standards::{self, Drafting};
 use crate::cmd::{CommandSpec, bad};
 use crate::{Result, Session};
 
+#[path = "profile_lines.rs"]
+mod lines;
+#[path = "profile_text.rs"]
+mod text;
 const NAME: &str = "GOST";
 const DEFAULT_FONT: &str = cadcraft_fonts::GOST_FONT;
 // Practical annotation bounds, not a GOST restriction. Keep products with paper
@@ -576,6 +580,7 @@ fn run_check(s: &mut Session, _p: &Value) -> Result<Value> {
             truncated = true;
             break;
         }
+        lines::check_override(d, entity, policy, &mut findings);
         let EntityKind::Dimension(dim) = &entity.kind else { continue };
         dimensions += 1;
         let location = format!("dimension:{}", entity.handle.hex());
@@ -645,6 +650,8 @@ fn run_check(s: &mut Session, _p: &Value) -> Result<Value> {
             );
         }
     }
+    truncated |= lines::inspect(d, policy, &mut findings);
+    truncated |= text::inspect(d, &mut findings);
     let (geometry, geometry_incomplete) = crate::extensions::norms::inspect(d);
     let room = MAX_FINDINGS.saturating_sub(findings.len());
     truncated |= geometry_incomplete || geometry.len() > room;
@@ -659,7 +666,7 @@ fn run_check(s: &mut Session, _p: &Value) -> Result<Value> {
         "automaticChecksPassed": profile_present && errors == 0 && warnings == 0 && !truncated,
         "errors": errors, "warnings": warnings, "findings": findings,
         "dimensionsInspected": dimensions, "gostSheetsInspected": sheets, "findingsTruncated": truncated,
-        "scope": "Native style tables, units, dimension settings, native GOST sheets and bounded planar overlap/intersection/spacing checks; not semantic compliance or certification.",
+        "scope": "Native style tables, units, dimension settings, native GOST sheets, bounded block curve property inheritance, plot-table stroke override risks and bounded planar overlap/intersection/spacing checks; not semantic compliance or certification.",
         "manualChecks": [
             {"code": "font.conformance", "status": "unverified", "message": font_warning(font)},
             {"code": "dimensions.sufficiency", "status": "manual", "message": "Verify sufficient/nonredundant dimensions, tolerances, fits, datum choices, actual measured geometry and dimension placement (including first-line clearance and actual >=7 mm parallel-line spacing). Review any justified deviations from preset sizes."},
@@ -691,6 +698,7 @@ fn check_sheets(d: &Drawing, findings: &mut Vec<Value>) -> (usize, bool) {
             continue;
         }
         sheets += 1;
+        lines::check_plot(d, layout, findings);
         let page = &layout.page;
         let location = format!("layout:{}", layout.name);
         if !page.paper_mm || page.scale_to_fit || page.scale != 1.0 || !page.plot_area.eq_ignore_ascii_case("layout") || !page.lineweights {
@@ -788,9 +796,13 @@ fn check_sheets(d: &Drawing, findings: &mut Vec<Value>) -> (usize, bool) {
                 );
             }
             let first_form = block.description.starts_with("GOST R 2.104-2023 form 1,");
-            for tag in ["DESIGNATION", "SHEET", "DESIGNATION_TOP", "FORMAT"]
+            let text_form = block.description.starts_with("GOST R 2.104-2023 form 2,");
+            for tag in ["DESIGNATION", "SHEET", "FORMAT"]
                 .into_iter()
-                .chain(["TITLE", "SCALE", "SHEETS", "ORG"].into_iter().filter(|_| first_form))
+                .chain(["DESIGNATION_TOP"].into_iter().filter(|_| !text_form))
+                .chain(["TITLE", "SHEETS", "ORG"].into_iter().filter(|_| first_form || text_form))
+                .chain(["SCALE"].into_iter().filter(|_| first_form))
+                .chain(["VERSION"].into_iter().filter(|_| text_form))
             {
                 let attribute = insert.attribs.iter().find(|attribute| attribute.tag.eq_ignore_ascii_case(tag));
                 let definition = block

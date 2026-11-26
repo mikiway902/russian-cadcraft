@@ -21,6 +21,9 @@ const MAX_SHEETS: usize = 1000;
 struct Record {
     automatic: bool,
     fields: BTreeMap<String, String>,
+    // Absent only in pre-form metadata; recover from the native block description.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    form: Option<sheet::Form>,
 }
 
 struct Frame {
@@ -29,7 +32,7 @@ struct Frame {
     common: Common,
     format: String,
     landscape: bool,
-    first: bool,
+    form: sheet::Form,
     stored: Option<Record>,
     record: Record,
     actual: BTreeMap<String, String>,
@@ -42,7 +45,7 @@ struct Change {
     record: Record,
     format: String,
     landscape: bool,
-    first: bool,
+    form: sheet::Form,
     rebuild: bool,
 }
 
@@ -53,7 +56,7 @@ pub(super) fn specs() -> Vec<CommandSpec> {
             .params("{fields?: {TAG: string}}; get/set common drawing-book properties, synchronizing managed title blocks"),
         CommandSpec::new("gost.sheet.set", "GOST Sheet Properties", set_sheet)
             .menu(&["Format", "GOST", "GOST Sheet Properties"])
-            .params("{layout?: current paper tab, format?: tabulated GOST format (see gost.sheet.formats), landscape?: bool, fields?: {TAG:string}, automatic?: bool}; preserve user geometry and hidden fields"),
+            .params("{layout?: current paper tab, format?: tabulated GOST format (see gost.sheet.formats), landscape?: bool, form?: \"1\"|\"2\"|\"2a\" (independent sheets only), fields?: {TAG:string}, automatic?: bool}; preserve user geometry and hidden fields"),
         CommandSpec::new("gost.book.sync", "Synchronize GOST Sheets", synchronize_command)
             .menu(&["Format", "GOST", "Synchronize GOST Sheets"])
             .params("{}; synchronize numbering, total, first/continuation forms and common fields"),
@@ -127,7 +130,18 @@ fn frames(d: &Drawing) -> Result<Vec<Frame>> {
                 }
             }
             let stored: Option<Record> = data::load(&e.common, KIND)?;
-            let record = stored.clone().unwrap_or_else(|| Record { automatic: true, fields: actual.clone() });
+            let form = b
+                .description
+                .strip_prefix("GOST R 2.104-2023 form ")
+                .and_then(|s| s.split_once(','))
+                .map(|(form, _)| form)
+                .ok_or_else(|| bad("gost.book.sync", "native frame form is missing"))?;
+            let form = sheet::Form::parse(form)?;
+            let mut record = stored.clone().unwrap_or_else(|| Record { automatic: true, fields: actual.clone(), form: None });
+            record.form = Some(record.form.unwrap_or(form));
+            if record.automatic && (form == sheet::Form::TextFirst || record.form == Some(sheet::Form::TextFirst)) {
+                return Err(bad("gost.book.sync", "form 2 requires independent sheet metadata, not automatic graphical-book numbering"));
+            }
             let format = dimensions(l.page.width_mm, l.page.height_mm)
                 .map(|(name, _, _)| (*name).to_owned())
                 .ok_or_else(|| bad("gost.book.sync", "managed sheets require a tabulated GOST paper format; see gost.sheet.formats"))?;
@@ -140,7 +154,7 @@ fn frames(d: &Drawing) -> Result<Vec<Frame>> {
                 common: e.common.clone(),
                 format,
                 landscape: l.page.landscape,
-                first: b.description.starts_with("GOST R 2.104-2023 form 1,"),
+                form,
                 stored,
                 record,
                 actual,
@@ -199,12 +213,13 @@ fn plan(d: &Drawing, updates: &BTreeMap<String, String>) -> Result<Vec<Change>> 
         if let Some(value) = record.fields.get("DESIGNATION").cloned() {
             record.fields.insert("DESIGNATION_TOP".into(), value);
         }
-        let first = number == 1;
+        let form = if number == 1 { sheet::Form::GraphicalFirst } else { sheet::Form::Continuation };
+        record.form = Some(form);
         let description_matches = d
             .entity(f.handle)
             .and_then(|e| if let EntityKind::Insert(i) = &e.kind { d.block(&i.block) } else { None })
-            .is_some_and(|b| b.description == format!("GOST R 2.104-2023 form {}, {}", if first { "1" } else { "2a" }, f.format));
-        let rebuild = first != f.first
+            .is_some_and(|b| b.description == format!("GOST R 2.104-2023 form {}, {}", form.code(), f.format));
+        let rebuild = form != f.form
             || !description_matches
             || !frame_fits(d, f.handle, f.landscape, &f.format)
             || f.actual.iter().any(|(k, v)| record.fields.get(k) != Some(v));
@@ -213,7 +228,7 @@ fn plan(d: &Drawing, updates: &BTreeMap<String, String>) -> Result<Vec<Change>> 
         }
         let mut common = f.common;
         data::save(&mut common, KIND, &record)?;
-        changes.push(Change { layout: f.layout, handle: f.handle, common, record, format: f.format, landscape: f.landscape, first, rebuild });
+        changes.push(Change { layout: f.layout, handle: f.handle, common, record, format: f.format, landscape: f.landscape, form, rebuild });
     }
     Ok(changes)
 }
@@ -221,7 +236,7 @@ fn plan(d: &Drawing, updates: &BTreeMap<String, String>) -> Result<Vec<Change>> 
 fn apply(d: &mut Drawing, changes: Vec<Change>) -> Result<()> {
     for c in changes {
         if c.rebuild {
-            sheet::rebuild(d, &c.layout, c.handle, c.record.fields, c.first, &c.format, c.landscape)?;
+            sheet::rebuild(d, &c.layout, c.handle, c.record.fields, c.form, &c.format, c.landscape)?;
         }
         d.modify_entity(c.handle, |e| e.common = c.common)?;
     }
@@ -245,10 +260,14 @@ fn atomic(s: &mut Session, f: impl FnOnce(&mut Session) -> Result<Value>) -> Res
     result
 }
 
-pub(super) fn created(s: &mut Session, handle: Handle, p: &Value) -> Result<()> {
+pub(super) fn created(s: &mut Session, handle: Handle, p: &Value, form: sheet::Form) -> Result<()> {
     let e = s.doc()?.entity(handle).ok_or_else(|| bad("gost.sheet", "frame missing"))?;
     let EntityKind::Insert(i) = &e.kind else { return Err(bad("gost.sheet", "frame is not an insert")) };
-    let record = Record { automatic: automatic(p)?, fields: i.attribs.iter().map(|a| (a.tag.to_ascii_uppercase(), a.text.value.clone())).collect() };
+    let record = Record {
+        automatic: automatic(p)?,
+        fields: i.attribs.iter().map(|a| (a.tag.to_ascii_uppercase(), a.text.value.clone())).collect(),
+        form: Some(form),
+    };
     let mut common = e.common.clone();
     data::save(&mut common, KIND, &record)?;
     s.doc_mut()?.modify_entity(handle, |e| e.common = common)?;
@@ -260,7 +279,7 @@ fn inspect(d: &Drawing) -> Result<Value> {
     let fs = frames(d)?;
     Ok(json!({"fields":common_fields(&fs),"sheets":fs.iter().map(|f|json!({
         "layout":f.layout,"handle":f.handle.hex(),"format":f.format,"landscape":f.landscape,
-        "form":if f.first {"1"} else {"2a"},"automatic":f.record.automatic,"fields":f.actual
+        "form":f.form.code(),"automatic":f.record.automatic,"fields":f.actual
     })).collect::<Vec<_>>()}))
 }
 
@@ -329,7 +348,7 @@ fn order_sheet(s: &mut Session, p: &Value) -> Result<Value> {
 
 fn set_sheet(s: &mut Session, p: &Value) -> Result<Value> {
     let o = p.as_object().ok_or_else(|| bad("gost.sheet.set", "parameters must be an object"))?;
-    if o.keys().any(|k| !matches!(k.as_str(), "layout" | "format" | "landscape" | "fields" | "automatic")) {
+    if o.keys().any(|k| !matches!(k.as_str(), "layout" | "format" | "landscape" | "form" | "fields" | "automatic")) {
         return Err(bad("gost.sheet.set", "unknown parameter"));
     }
     let name = match p.get("layout") {
@@ -342,11 +361,30 @@ fn set_sheet(s: &mut Session, p: &Value) -> Result<Value> {
     if let Some(v) = p.get("automatic") {
         frame.record.automatic = v.as_bool().ok_or_else(|| bad("gost.sheet.set", "automatic must be boolean"))?;
     }
+    let form = match p.get("form") {
+        Some(v) => {
+            if frame.record.automatic {
+                return Err(bad("gost.sheet.set", "form is derived in automatic mode; set automatic to false to select a form"));
+            }
+            sheet::Form::parse(v.as_str().ok_or_else(|| bad("gost.sheet.set", "form must be a string"))?)?
+        }
+        None => frame.record.form.unwrap_or(frame.form),
+    };
+    if frame.record.automatic && form == sheet::Form::TextFirst {
+        return Err(bad("gost.sheet.set", "form 2 is an independent text-document sheet; select a graphical form before enabling automatic mode"));
+    }
+    let needs_target_fields =
+        form != frame.form && updates.keys().any(|tag| !shared(tag) && !frame.record.fields.contains_key(tag) && !frame.actual.contains_key(tag));
+    let target_fields = if needs_target_fields { Some(sheet::form_fields(form)?) } else { None };
     for tag in updates.keys() {
         if frame.record.automatic && matches!(tag.as_str(), "SHEET" | "SHEETS" | "FORMAT" | "DESIGNATION_TOP") {
             return Err(bad("gost.sheet.set", "numbering, format and top designation are derived in automatic mode"));
         }
-        if !shared(tag) && !frame.record.fields.contains_key(tag) && !frame.actual.contains_key(tag) {
+        if !shared(tag)
+            && !frame.record.fields.contains_key(tag)
+            && !frame.actual.contains_key(tag)
+            && !target_fields.as_ref().is_some_and(|tags| tags.contains(tag))
+        {
             return Err(bad("gost.sheet.set", format!("unknown field {tag}")));
         }
     }
@@ -365,8 +403,9 @@ fn set_sheet(s: &mut Session, p: &Value) -> Result<Value> {
         frame.record.fields.extend(frame.actual);
         frame.record.fields.extend(updates.clone());
         frame.record.fields.insert("FORMAT".into(), format.clone());
+        frame.record.form = Some(form);
         let common_updates = if frame.record.automatic { updates.into_iter().filter(|(k, _)| shared(k)).collect() } else { BTreeMap::new() };
-        sheet::rebuild(s.doc_mut()?, &frame.layout, frame.handle, frame.record.fields.clone(), frame.first, &format, landscape)?;
+        sheet::rebuild(s.doc_mut()?, &frame.layout, frame.handle, frame.record.fields.clone(), form, &format, landscape)?;
         let mut common = frame.common;
         data::save(&mut common, KIND, &frame.record)?;
         s.doc_mut()?.modify_entity(frame.handle, |e| e.common = common)?;

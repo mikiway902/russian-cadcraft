@@ -227,8 +227,11 @@ fn all_invalid_parameters_are_atomic_before_profile_installation() {
         json!({"format": 4}),
         json!({"landscape": true}),
         json!({"landscape": "yes"}),
-        json!({"form": "2"}),
+        json!({"form": "2b"}),
         json!({"form": 1}),
+        json!({"form": "2", "automatic": true}),
+        json!({"form": "2", "fields": {"MATERIAL": "not in this form"}}),
+        json!({"form": "2", "fields": {"DESIGNATION_TOP": "graphical only"}}),
         json!({"layout": "Model"}),
         json!({"layout": "bad/name"}),
         json!({"layout": "Layout1"}),
@@ -293,4 +296,54 @@ fn text_that_cannot_fit_is_rejected_before_any_profile_or_sheet_mutation() {
     assert!(err.to_string().contains("does not fit"));
     assert!(Arc::ptr_eq(&before, &s.state().unwrap().doc));
     assert_eq!(s.state().unwrap().undo.len(), undo);
+}
+
+#[test]
+fn independent_text_first_sheet_uses_the_shared_exact_form_two_geometry() {
+    let mut s = session();
+    let fields = json!({"DESIGNATION":"АБВГ.001 ПЗ","TITLE":"Пояснительная записка","SHEETS":"3","DEVELOPER":"Иванов","VERSION":"2"});
+    let result = s.execute(CMD, &json!({"layout":"Text","form":"2","fields":fields})).unwrap();
+    assert_eq!(result["form"], "2");
+    assert_eq!((result["width"].as_f64(), result["height"].as_f64()), (Some(210.0), Some(297.0)));
+    let d = s.doc().unwrap();
+    let ins = insert(d, "Text");
+    let b = d.block(&ins.block).unwrap();
+    assert_eq!(b.description, "GOST R 2.104-2023 form 2, A4");
+    assert!(has_line(b, (20.0, 45.0), (205.0, 45.0), "GOST-FRAME"), "185 × 40 mm");
+    assert!(!has_line(b, (205.0, 60.0), (20.0, 60.0), "GOST-FRAME"));
+    for x in [37.0, 60.0, 75.0, 85.0] {
+        assert!(has_line(b, (x, 5.0), (x, 30.0), "GOST-FRAME"));
+    }
+    for y in [10.0, 15.0, 20.0, 25.0] {
+        assert!(has_line(b, (20.0, y), (85.0, y), "GOST-THIN"), "five 5-mm signature rows");
+    }
+    for x in [27.0, 37.0, 60.0, 75.0, 85.0] {
+        assert!(has_line(b, (x, 30.0), (x, 45.0), "GOST-FRAME"));
+    }
+    assert!(has_line(b, (195.0, 30.0), (195.0, 45.0), "GOST-FRAME"));
+    assert!(has_line(b, (195.0, 40.0), (205.0, 40.0), "GOST-THIN"));
+    assert_eq!(attr(ins, "TITLE").insert, Vec3::new(120.0, 17.5, 0.0));
+    assert_eq!(attr(ins, "SHEET").insert, Vec3::new(177.5, 22.5, 0.0));
+    assert_eq!(attr(ins, "SHEETS").insert, Vec3::new(195.0, 22.5, 0.0));
+    for tag in ["MATERIAL", "MASS", "SCALE", "TECH_CONTROL", "DESIGNATION_TOP", "REV3_DATE"] {
+        assert!(!ins.attribs.iter().any(|a| a.tag == tag), "{tag} is not a form 2 field");
+        assert!(!result["fields"].as_array().unwrap().iter().any(|t| t == tag));
+    }
+    assert!(ins.attribs.iter().any(|a| a.tag == "REV2_DATE"));
+    let values: BTreeMap<_, _> = fields.as_object().unwrap().iter().map(|(k, v)| (k.clone(), v.as_str().unwrap().to_string())).collect();
+    let normalized: Vec<_> = b
+        .entities
+        .iter()
+        .map(|e| {
+            let kind = match &e.kind {
+                EntityKind::AttDef(a) => EntityKind::Text(a.text.clone()),
+                kind => kind.clone(),
+            };
+            (e.common.clone(), kind)
+        })
+        .collect();
+    assert_eq!(normalized, text_document(d, &values, 1, 3).unwrap(), "specifications and independent sheets share all geometry");
+    let rendered = cadcraft_render::build(d, &Space::Paper("Text".into()), &cadcraft_render::Options::default());
+    assert!(!rendered.prims.is_empty());
+    assert!(cadcraft_io::pdf(d, &Space::Paper("Text".into()), &cadcraft_io::PdfOptions::default()).unwrap().starts_with(b"%PDF-"));
 }

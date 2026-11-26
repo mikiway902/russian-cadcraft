@@ -1095,7 +1095,10 @@
 	Use 2 for a 1:2 model view; use 1 in paper space. Existing geometry is never rescaled.	Для вида модели 1:2 укажите 2, для пространства листа — 1. Существующая геометрия не масштабируется.
 	Apply GOST Profile	Применить профиль ГОСТ
 	Continuation sheet (form 2a)	Последующий лист (форма 2а)
-	First drawing sheet: form 1, 185 × 55 mm. Continuation: form 2a, 185 × 15 mm.	Первый лист: форма 1, 185 × 55 мм. Последующий: форма 2а, 185 × 15 мм.
+	Independent text-document sheets use form 2, 185 × 40 mm.	Для независимого первого листа текстового документа используется форма 2, 185 × 40 мм.
+	First drawing sheet: form 1, 185 × 55 mm	Первый лист чертежа: форма 1, 185 × 55 мм
+	First text-document sheet: form 2, 185 × 40 mm	Первый лист текстового документа: форма 2, 185 × 40 мм
+	Continuation sheet: form 2a, 185 × 15 mm	Последующий лист: форма 2а, 185 × 15 мм
 	Empty approval and signature fields remain empty. Edit block attributes for additional fields.	Незаполненные графы согласования и подписей остаются пустыми. Дополнительные графы доступны в атрибутах блока.
 	Create GOST Sheet	Создать лист по ГОСТ
 	Run GOST Check	Проверить оформление
