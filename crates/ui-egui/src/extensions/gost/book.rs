@@ -52,20 +52,20 @@ fn refresh(app: &mut CadApp, st: &mut State) {
     }
 }
 fn label(tag: &str) -> String {
-    if let Some(role) = tag.strip_suffix("_SIGNATURE") {
-        return format!("{} · {}", label(role), crate::tl!("Signature"));
-    }
-    if let Some(role) = tag.strip_suffix("_DATE") {
-        return format!("{} · {}", label(role), crate::tl!("Date"));
-    }
     if let Some(rest) = tag.strip_prefix("REV")
         && let Some((number, field)) = rest.split_once('_')
     {
         return format!("{} {} · {}", crate::tl!("Revision"), number, label(field));
     }
+    if let Some(role) = tag.strip_suffix("_SIGNATURE").filter(|_| !matches!(tag, "INVENTORY_SIGNATURE" | "DUPLICATE_SIGNATURE")) {
+        return format!("{} · {}", label(role), crate::tl!("Signature"));
+    }
+    if let Some(role) = tag.strip_suffix("_DATE") {
+        return format!("{} · {}", label(role), crate::tl!("Date"));
+    }
     match tag {
         "DESIGNATION" => crate::tl!("Designation"),
-        "TITLE" => crate::tl!("Title"),
+        "TITLE" => crate::tl!("Drawing title"),
         "MATERIAL" => crate::tl!("Material"),
         "MASS" => crate::tl!("Mass"),
         "ORG" => crate::tl!("Organization"),
@@ -77,6 +77,7 @@ fn label(tag: &str) -> String {
         "SCALE" => crate::tl!("Scale"),
         "TECH_CONTROL" => crate::tl!("Technical control"),
         "EXTRA_ROLE" => crate::tl!("Additional approver"),
+        "EXTRA_ROLE_LABEL" => crate::tl!("Additional approver role"),
         "INVENTORY" => crate::tl!("Original inventory number"),
         "DUPLICATE_INVENTORY" => crate::tl!("Duplicate inventory number"),
         "REPLACES_INVENTORY" => crate::tl!("Replaces inventory number"),
@@ -88,6 +89,7 @@ fn label(tag: &str) -> String {
         "LITERA3" => crate::tl!("Document letter 3"),
         "CHANGE" => crate::tl!("Change"),
         "SHEET" => crate::tl!("Sheet"),
+        "SHEETS" => crate::tl!("Number of sheets"),
         "DOCUMENT" => crate::tl!("Document number"),
         "SIGNATURE" => crate::tl!("Signature"),
         "DATE" => crate::tl!("Date"),

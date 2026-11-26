@@ -1456,3 +1456,9 @@
 	Imposed sections stay aligned with the source at the same scale and cannot move independently.	Наложенные сечения сохраняют совмещение с исходным видом в том же масштабе и не могут перемещаться независимо.
 	Detached sections and cutaways can move only along the source trace; moving the source carries the section.	Вынесенные сечения и разрезы можно перемещать только вдоль следа секущей плоскости на исходном виде; при перемещении исходного вида они следуют за ним.
 	Disable Projection link for free placement and orientation; cutting-plane notation remains source-bound.	Отключите проекционную связь для свободного размещения и ориентации; обозначение секущей плоскости останется связанным с исходным видом.
+	Date	Дата
+	Sheet	Лист
+	Change	Изменение
+	Additional approver role	Должность дополнительного согласующего
+	Export GOST Check Report	Экспорт отчёта проверки по ГОСТ
+	Export GOST Specification	Экспорт спецификации по ГОСТ

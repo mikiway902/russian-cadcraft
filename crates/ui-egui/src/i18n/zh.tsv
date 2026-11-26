@@ -1625,3 +1625,8 @@ menu	View	视图
 	First drawing sheet: form 1, 185 × 55 mm	图样首页：格式 1，185 × 55 毫米
 	First text-document sheet: form 2, 185 × 40 mm	文字文件首页：格式 2，185 × 40 毫米
 	Continuation sheet: form 2a, 185 × 15 mm	续页：格式 2a，185 × 15 毫米
+	Date	日期
+	Sheet	图纸
+	Additional approver role	其他审批人职务
+	Export GOST Check Report	导出 GOST 检查报告
+	Export GOST Specification	导出 GOST 明细表
