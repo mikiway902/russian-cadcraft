@@ -1483,6 +1483,12 @@
 	Apply material to sheet	Применить материал к листу
 	Reload materials	Перечитать каталог материалов
 	GOST Fastener	Стандартное изделие ГОСТ
+	GOST Local Treatment	Местная обработка по ГОСТ
+	Manual 2D indication only. Enter treatment properties explicitly and draw area boundaries yourself; no surfaces or properties are inferred.	Только ручное 2D-обозначение. Задайте свойства после обработки и начертите границы участка самостоятельно; поверхности и свойства не определяются автоматически.
+	Treatment properties (explicit text)	Свойства после обработки (заданный текст)
+	Leader offset from shelf junction (paper mm)	Смещение выноски от полки (мм на бумаге)
+	Shelf junction	Точка соединения с полкой
+	Use cursor position	Использовать положение курсора
 	Simplified paired 2D views only. Enter actual dimensions; no catalogue sizes or manufacturing conformity are implied.	Только упрощённые парные 2D-изображения. Задайте реальные размеры; размеры из каталога и пригодность для изготовления не подразумеваются.
 	Bolt	Болт
 	Nut	Гайка

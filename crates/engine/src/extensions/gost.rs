@@ -12,6 +12,7 @@ mod profile;
 mod requirements;
 pub(super) mod sheet;
 pub(super) mod standards;
+mod treatment;
 
 use super::{CommandContext, DrawingPreset, Extension, data};
 use crate::cmd::CommandSpec;
@@ -38,6 +39,7 @@ pub(super) fn specs() -> Vec<CommandSpec> {
         .chain(marks::specs())
         .chain(materials::specs())
         .chain(fasteners::specs())
+        .chain(treatment::specs())
         .chain(navigation::specs())
         .chain(requirements::specs())
         .collect()

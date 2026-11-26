@@ -16,6 +16,7 @@ mod projection;
 mod requirements;
 mod specification;
 mod standards;
+mod treatment;
 
 pub(super) const DESCRIPTOR: ExtensionDescriptor = ExtensionDescriptor {
     id: "gost",
@@ -33,6 +34,7 @@ pub(super) const DESCRIPTOR: ExtensionDescriptor = ExtensionDescriptor {
         DialogSpec { commands: &["gost.tolerance"], name: "gosttolerance", render: marks::dialog },
         DialogSpec { commands: &["gost.materials"], name: "gostmaterials", render: materials::dialog },
         DialogSpec { commands: &["gost.fastener"], name: "gostfastener", render: fasteners::dialog },
+        DialogSpec { commands: &["gost.treatment"], name: "gosttreatment", render: treatment::dialog },
         DialogSpec {
             commands: &["gost.requirements", "gost.requirements.templates"],
             name: "gostrequirements",

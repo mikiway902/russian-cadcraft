@@ -1651,6 +1651,12 @@ menu	View	视图
 	Apply material to sheet	将材料应用到图纸
 	Reload materials	重新读取材料目录
 	GOST Fastener	GOST 标准件
+	GOST Local Treatment	GOST 局部处理
+	Manual 2D indication only. Enter treatment properties explicitly and draw area boundaries yourself; no surfaces or properties are inferred.	仅为手动二维标注。请明确输入处理后的性能并自行绘制区域边界；不会自动推断表面或性能。
+	Treatment properties (explicit text)	处理后的性能（明确文本）
+	Leader offset from shelf junction (paper mm)	引线相对基准点的偏移（纸面毫米）
+	Shelf junction	引线与水平线交点
+	Use cursor position	使用光标位置
 	Simplified paired 2D views only. Enter actual dimensions; no catalogue sizes or manufacturing conformity are implied.	仅生成成对的简化二维图。请输入实际尺寸；不提供目录规格或制造合规性保证。
 	Existing object handle	现有对象句柄
 	Load	加载
