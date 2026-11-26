@@ -111,7 +111,6 @@ fn editor_state(app: &mut CadApp, ctx: &egui::Context, name: &str) -> Option<(St
                 }
                 Err(e) => st.error = Some(e),
             }
-            Err(e) => st.error = Some(e),
         }
         editor.accept(revision, &st);
     }
