@@ -510,9 +510,8 @@ fn dialog(app: &mut CadApp, ctx: &egui::Context, name: &str, open: &mut bool) ->
                 } else if cmd != "gost.check.show" {
                     st.result = Some(v);
                 }
-                if cmd != "gost.check.show" {
-                    st.revision = app.session.state().map_or(0, |s| s.revision);
-                }
+                // Navigation changes selection/view revision, not the inspected geometry.
+                st.revision = app.session.state().map_or(0, |s| s.revision);
                 st.error = None;
                 // Keep the sheet report visible: it includes limitations and font warnings.
             }
