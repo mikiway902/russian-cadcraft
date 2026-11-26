@@ -901,6 +901,7 @@ pub fn loss_on_save(s: &Session, path: &str) -> std::collections::BTreeMap<Strin
 
 /// Report what the file `path`, just written at the drawing's own version, left out.
 pub(super) fn report_loss(s: &mut Session, r: &mut Value, path: &str) {
+    report_application_links(s, r, path);
     if is_dxf_file(path) {
         if drawing_version(s, path) >= Version::R2013 {
             report_sat_text_dropped(s, r);
@@ -976,6 +977,23 @@ pub(super) fn report_not_saved(s: &mut Session, r: &mut Value, lost: &std::colle
     }
 }
 
+fn report_application_links(s: &mut Session, r: &mut Value, path: &str) {
+    if !is_drawing_file(path) {
+        return;
+    }
+    let present = s.doc().is_ok_and(|d| {
+        d.model.iter()
+            .chain(d.layouts.iter().flat_map(|layout| layout.entities.iter()))
+            .chain(d.blocks.values().flat_map(|block| block.entities.iter()))
+            .any(|entity| entity.common.xdata.iter().any(|tag| tag.code == 1001 && tag.value.eq_ignore_ascii_case("CADCRAFTGOST")))
+    });
+    if present {
+        let warning = "Application-specific parameters and links may not be understood or retained by other CAD software. Keep the source DXF and verify editability after exchange.";
+        s.echo(warning);
+        r["associationWarning"] = json!(warning);
+    }
+}
+
 /// Save, then report the entities the file couldn't keep (nothing is dropped silently).
 fn save_reporting(s: &mut Session, p: &Value, run: fn(&mut Session, &Value) -> Result<Value>, asked: Option<Version>) -> Result<Value> {
     // What the file will hold depends on the version it is saved as (the data store from 2013).
@@ -993,6 +1011,7 @@ fn save_reporting(s: &mut Session, p: &Value, run: fn(&mut Session, &Value) -> R
     }
     if r.get("path").and_then(Value::as_str).is_some_and(is_drawing_file) {
         report_fonts(s, &mut r);
+        report_application_links(s, &mut r, &path);
     }
     if r.get("path").and_then(Value::as_str).and_then(|path| std::path::Path::new(path).extension()).and_then(|ext| ext.to_str())
         .is_some_and(|ext| ["pdf", "svg", "png"].iter().any(|format| ext.eq_ignore_ascii_case(format)))
