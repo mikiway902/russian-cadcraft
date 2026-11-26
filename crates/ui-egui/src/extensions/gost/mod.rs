@@ -430,8 +430,15 @@ fn dialog(app: &mut CadApp, ctx: &egui::Context, name: &str, open: &mut bool) ->
                     for (index, finding) in findings.iter().enumerate() {
                         ui.push_id(index, |ui| {
                             ui.group(|ui| {
-                                ui.label(format!("{} · {}", finding["severity"].as_str().unwrap_or(""), finding["code"].as_str().unwrap_or("")));
-                                ui.label(finding["message"].as_str().unwrap_or(""));
+                                let severity = finding["severity"].as_str().unwrap_or("");
+                                let severity = match severity {
+                                    "error" => crate::tl!("Error"),
+                                    "warning" => crate::tl!("Warning"),
+                                    "info" => crate::tl!("Information"),
+                                    _ => severity,
+                                };
+                                ui.label(format!("{} · {}", severity, finding["code"].as_str().unwrap_or("")));
+                                ui.label(crate::i18n::t(finding["message"].as_str().unwrap_or("")));
                                 if finding.get("handles").and_then(Value::as_array).is_some_and(|a| !a.is_empty())
                                     && ui.button(crate::tl!("Show finding")).clicked()
                                 {
@@ -439,6 +446,9 @@ fn dialog(app: &mut CadApp, ctx: &egui::Context, name: &str, open: &mut bool) ->
                                 }
                             });
                         });
+                    }
+                    if let Some(message) = result["message"].as_str() {
+                        ui.label(crate::i18n::t(message));
                     }
                 }
                 if let Ok(t) = serde_json::to_string_pretty(result) {
