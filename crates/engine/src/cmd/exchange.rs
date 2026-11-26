@@ -129,6 +129,11 @@ fn run_export(s: &mut Session, p: &Value) -> Result<Value> {
     };
     super::file::report_new_folder(s, &mut r, folder);
     super::file::report_loss(s, &mut r, &file);
+    if matches!(format.as_str(), "pdf" | "svg" | "png") {
+        let warning = "Appearance-only export: editable dimensions, engineering-symbol parameters and associative links are not preserved. Keep the source DXF for further editing.";
+        s.echo(warning);
+        r["associationWarning"] = json!(warning);
+    }
     Ok(r)
 }
 
