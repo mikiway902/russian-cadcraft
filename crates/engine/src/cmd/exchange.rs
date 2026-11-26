@@ -137,7 +137,8 @@ fn run_export(s: &mut Session, p: &Value) -> Result<Value> {
 
 pub(super) fn report_appearance_only(s: &mut Session, r: &mut Value) {
     let warning = "Appearance-only export: editable dimensions, engineering-symbol parameters and associative links are not preserved. Keep the source DXF for further editing.";
-    s.echo(warning);
+    s.echo("Appearance-only export: parameters and links are not preserved.");
+    s.echo("Keep the source DXF for further editing.");
     r["associationWarning"] = json!(warning);
 }
 

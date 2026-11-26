@@ -989,7 +989,8 @@ fn report_application_links(s: &mut Session, r: &mut Value, path: &str) {
     });
     if present {
         let warning = "Application-specific parameters and links may not be understood or retained by other CAD software. Keep the source DXF and verify editability after exchange.";
-        s.echo(warning);
+        s.echo("Other CAD software may lose application parameters and links.");
+        s.echo("Keep the source DXF; verify editability after exchange.");
         r["associationWarning"] = json!(warning);
     }
 }
