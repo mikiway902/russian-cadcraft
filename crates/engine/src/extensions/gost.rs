@@ -3,8 +3,10 @@
 pub(super) mod annotations;
 pub(super) mod axes;
 pub(super) mod book;
+mod fasteners;
 mod formats;
 mod marks;
+mod materials;
 mod navigation;
 mod profile;
 mod requirements;
@@ -34,6 +36,8 @@ pub(super) fn specs() -> Vec<CommandSpec> {
         .chain(book::specs())
         .chain(annotations::specs())
         .chain(marks::specs())
+        .chain(materials::specs())
+        .chain(fasteners::specs())
         .chain(navigation::specs())
         .chain(requirements::specs())
         .collect()

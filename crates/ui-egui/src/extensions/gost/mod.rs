@@ -8,7 +8,9 @@ use crate::extensions::{DialogSpec, ExtensionDescriptor};
 use crate::managers::{Action, no_drawing, set_temp, temp};
 
 mod book;
+mod fasteners;
 mod marks;
+mod materials;
 mod position;
 mod projection;
 mod requirements;
@@ -29,6 +31,8 @@ pub(super) const DESCRIPTOR: ExtensionDescriptor = ExtensionDescriptor {
         DialogSpec { commands: &["gost.thread"], name: "gostthread", render: marks::dialog },
         DialogSpec { commands: &["gost.symbol.edit"], name: "gostsymboledit", render: marks::dialog },
         DialogSpec { commands: &["gost.tolerance"], name: "gosttolerance", render: marks::dialog },
+        DialogSpec { commands: &["gost.materials"], name: "gostmaterials", render: materials::dialog },
+        DialogSpec { commands: &["gost.fastener"], name: "gostfastener", render: fasteners::dialog },
         DialogSpec {
             commands: &["gost.requirements", "gost.requirements.templates"],
             name: "gostrequirements",

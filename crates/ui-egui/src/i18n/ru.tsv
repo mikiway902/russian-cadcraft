@@ -1462,3 +1462,46 @@
 	Additional approver role	Должность дополнительного согласующего
 	Export GOST Check Report	Экспорт отчёта проверки по ГОСТ
 	Export GOST Specification	Экспорт спецификации по ГОСТ
+	GOST Materials Catalog	Каталог материалов ГОСТ
+	Material property names must be unique.	Названия свойств материала не должны повторяться.
+	User-supplied materials only. Include units and provenance; no engineering constants or mass are calculated.	Материалы задаёт пользователь. Указывайте единицы и источник; свойства материала и масса не вычисляются.
+	New material	Новый материал
+	Stable material ID	Постоянный идентификатор материала
+	Material name	Название материала
+	Material designation	Обозначение материала
+	Material standard	Стандарт материала
+	Material source	Источник данных о материале
+	Explicit material properties (include units)	Свойства материала с единицами измерения
+	Remove property	Удалить свойство
+	Add property	Добавить свойство
+	Save material	Сохранить материал
+	Delete material	Удалить материал
+	Apply saved designation to sheet MATERIAL	Перенести сохранённое обозначение в графу «Материал»
+	Managed target: MATERIAL changes throughout the managed book; independent sheets are unchanged.	Управляемый лист: материал изменится во всей управляемой книге; независимые листы не изменятся.
+	Independent target: only this sheet changes; the managed book is unchanged.	Независимый лист: изменится только этот лист; управляемая книга не изменится.
+	Save edits before applying. Catalog edits or deletion never change previously applied text, quantities, mass or source data.	Перед применением сохраните изменения. Правка или удаление записи каталога не меняет уже перенесённый текст, количества, массу и исходные данные.
+	Apply material to sheet	Применить материал к листу
+	Reload materials	Перечитать каталог материалов
+	GOST Fastener	Стандартное изделие ГОСТ
+	Simplified paired 2D views only. Enter actual dimensions; no catalogue sizes or manufacturing conformity are implied.	Только упрощённые парные 2D-изображения. Задайте реальные размеры; размеры из каталога и пригодность для изготовления не подразумеваются.
+	Bolt	Болт
+	Nut	Гайка
+	Washer	Шайба
+	Bearing	Подшипник
+	Shank diameter	Диаметр стержня
+	Length under head	Длина под головкой
+	Head across flats	Размер головки под ключ
+	Head height	Высота головки
+	Threaded length	Длина резьбы
+	External thread root diameter	Внутренний диаметр наружной резьбы
+	Across flats	Размер под ключ
+	Fastener thickness	Толщина изделия
+	Internal thread minor diameter	Внутренний диаметр внутренней резьбы
+	Internal thread major diameter	Наружный диаметр внутренней резьбы
+	Outer diameter	Наружный диаметр
+	Inner diameter	Внутренний диаметр
+	Bearing width	Ширина подшипника
+	Drawing scale factor	Масштаб изображения
+	Editing preserves the existing INSERT placement, scale and rotation. Use native transform tools to move it.	Правка сохраняет положение, масштаб и поворот существующей вставки. Для перемещения используйте обычные команды преобразования.
+	Bearing crosses indicate a generic bearing, not its internal construction.	Перекрестия обозначают подшипник в общем виде, а не его внутреннее устройство.
+	Handle	Идентификатор

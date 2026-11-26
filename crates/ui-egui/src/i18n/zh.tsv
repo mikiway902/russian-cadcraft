@@ -1630,3 +1630,50 @@ menu	View	视图
 	Additional approver role	其他审批人职务
 	Export GOST Check Report	导出 GOST 检查报告
 	Export GOST Specification	导出 GOST 明细表
+	GOST Materials Catalog	GOST 材料目录
+	Material property names must be unique.	材料属性名称不能重复。
+	User-supplied materials only. Include units and provenance; no engineering constants or mass are calculated.	材料由用户提供。请注明单位和来源；不计算材料参数或质量。
+	New material	新建材料
+	Stable material ID	固定材料标识符
+	Material name	材料名称
+	Material designation	材料代号
+	Material standard	材料标准
+	Material source	材料数据来源
+	Explicit material properties (include units)	材料属性（注明单位）
+	Remove property	删除属性
+	Add property	添加属性
+	Save material	保存材料
+	Delete material	删除材料
+	Apply saved designation to sheet MATERIAL	将已保存的代号填入图纸材料栏
+	Managed target: MATERIAL changes throughout the managed book; independent sheets are unchanged.	受管理图纸：整套受管理图纸的材料栏会更新；独立图纸不变。
+	Independent target: only this sheet changes; the managed book is unchanged.	独立图纸：只更新本图纸；受管理图纸集不变。
+	Save edits before applying. Catalog edits or deletion never change previously applied text, quantities, mass or source data.	应用前请保存修改。编辑或删除目录记录不会更改已应用的文字、数量、质量或源数据。
+	Apply material to sheet	将材料应用到图纸
+	Reload materials	重新读取材料目录
+	GOST Fastener	GOST 标准件
+	Simplified paired 2D views only. Enter actual dimensions; no catalogue sizes or manufacturing conformity are implied.	仅生成成对的简化二维图。请输入实际尺寸；不提供目录规格或制造合规性保证。
+	Existing object handle	现有对象句柄
+	Load	加载
+	GOST / ESKD	GOST / ESKD
+	Bolt	螺栓
+	Nut	螺母
+	Washer	垫圈
+	Bearing	轴承
+	Shank diameter	杆部直径
+	Length under head	头下长度
+	Head across flats	头部对边尺寸
+	Head height	头部高度
+	Threaded length	螺纹长度
+	External thread root diameter	外螺纹小径
+	Across flats	对边尺寸
+	Fastener thickness	零件厚度
+	Internal thread minor diameter	内螺纹小径
+	Internal thread major diameter	内螺纹大径
+	Outer diameter	外径
+	Inner diameter	内径
+	Bearing width	轴承宽度
+	Insertion point	插入点
+	Drawing scale factor	图形比例系数
+	Editing preserves the existing INSERT placement, scale and rotation. Use native transform tools to move it.	编辑时保留现有插入对象的位置、比例和旋转角度。移动请使用普通变换工具。
+	Bearing crosses indicate a generic bearing, not its internal construction.	交叉线仅表示通用轴承，不表示内部结构。
+	Handle	句柄
