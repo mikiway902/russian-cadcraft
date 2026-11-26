@@ -1,7 +1,7 @@
 use cadcraft_model_worker::{Error, Worker};
 use serde_json::{Value, json};
 use solidcore_record::{Loop2, Plane, Region2, Seg2, Vec2, Vec3};
-use solidcraft_geom::{Loop2Geom, Seg2Geom, Vec3Geom, hlr};
+use solidcraft_geom::{Loop2Geom, Seg2Geom, Vec2Geom, Vec3Geom, hlr};
 use solidcraft_kernel::{Body, BoolOp, ExportBody, StepHeader, history::FaceOrigin};
 use std::{
     fs,
@@ -96,7 +96,7 @@ fn annular_cap_keeps_exact_hole_history_and_source_immutable() {
         let (mut worker, loaded) = fixture.load(&[("annulus", &annulus)]);
         let before = geometry_snapshot(&mut worker, &loaded);
         let section = worker.call("v1.section", query(&loaded, 10., "positive")).unwrap();
-        assert_eq!(section["protocol"], "cadcraft-section/2");
+        assert_eq!(section["protocol"], "cadcraft-section/3");
         assert!(section["section"].as_object().unwrap().contains_key("symmetry"));
         assert!(section["section"]["symmetry"].is_null());
         assert_eq!(section["section"]["status"], "nonempty");

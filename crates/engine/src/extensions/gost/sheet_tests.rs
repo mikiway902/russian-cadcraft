@@ -27,6 +27,26 @@ fn has_line(block: &Block, a: (f64, f64), b: (f64, f64), layer: &str) -> bool {
     })
 }
 
+fn assert_additional_sheet(d: &Drawing, layout: &str, format: &str, portrait: (f64, f64), landscape: bool) {
+    let page = &d.layout(layout).unwrap().page;
+    assert_eq!((page.width_mm, page.height_mm), portrait);
+    assert_eq!(page.paper, format);
+    assert_eq!(page.landscape, landscape);
+    assert!(page.paper_mm);
+    let (w, h) = if landscape { (portrait.1, portrait.0) } else { portrait };
+    assert_eq!(cadcraft_render::sheet(d, layout).unwrap().size, Vec2::new(w, h));
+    let ins = insert(d, layout);
+    assert_eq!(attr(ins, "FORMAT").value, format);
+    let block = d.block(&ins.block).unwrap();
+    for (a, b) in
+        [((20.0, 5.0), (w - 5.0, 5.0)), ((w - 5.0, 5.0), (w - 5.0, h - 5.0)), ((w - 5.0, h - 5.0), (20.0, h - 5.0)), ((20.0, h - 5.0), (20.0, 5.0))]
+    {
+        assert!(has_line(block, a, b, "GOST-FRAME"), "{format}, landscape={landscape}: {a:?}–{b:?}");
+    }
+    let designation = attr(ins, "DESIGNATION_TOP");
+    assert_eq!(designation.rotation, if landscape { std::f64::consts::PI } else { std::f64::consts::FRAC_PI_2 });
+}
+
 #[test]
 fn a4_sheet_uses_exact_paper_units_in_an_imperial_model() {
     let mut s = session();
@@ -124,6 +144,32 @@ fn every_basic_format_has_exact_orientation_and_portrait_designation_placement()
 }
 
 #[test]
+fn tabulated_additional_sheets_keep_rounded_dimensions_through_dxf_and_undo_redo() {
+    // Table 2 rounds these dimensions to 1783 and 841, not multiplied 1782 and 840.
+    for (input, format, portrait) in [("А1 × 3", "A1x3", (841.0, 1783.0)), ("a4 х 4", "A4x4", (297.0, 841.0))] {
+        for landscape in [false, true] {
+            let mut s = session();
+            let before = cadcraft_io::write_dxf(s.doc().unwrap());
+            let undo = s.state().unwrap().undo.len();
+            let r = s.execute(CMD, &json!({"layout":"Additional","format":input,"landscape":landscape})).unwrap();
+            let (w, h) = if landscape { (portrait.1, portrait.0) } else { portrait };
+            assert_eq!((r["width"].as_f64().unwrap(), r["height"].as_f64().unwrap()), (w, h));
+            assert_additional_sheet(s.doc().unwrap(), "Additional", format, portrait, landscape);
+            assert_eq!(s.doc().unwrap().space(&Space::Model).unwrap().len(), 1);
+            assert_eq!(s.state().unwrap().undo.len(), undo + 1);
+            let after = cadcraft_io::write_dxf(s.doc().unwrap());
+            let reopened = cadcraft_io::read_dxf(after.as_bytes()).unwrap();
+            assert_additional_sheet(&reopened, "Additional", format, portrait, landscape);
+            assert_eq!(reopened.space(&Space::Model).unwrap().len(), 1);
+            s.undo().unwrap();
+            assert_eq!(cadcraft_io::write_dxf(s.doc().unwrap()), before);
+            s.redo().unwrap();
+            assert_eq!(cadcraft_io::write_dxf(s.doc().unwrap()), after);
+        }
+    }
+}
+
+#[test]
 fn sheet_attributes_are_editable_and_survive_dxf() {
     let mut s = session();
     let r = s
@@ -174,6 +220,10 @@ fn all_invalid_parameters_are_atomic_before_profile_installation() {
     for p in [
         json!(null),
         json!({"format": "A5"}),
+        json!({"format": "A1x5"}),
+        json!({"format": "A4x2"}),
+        json!({"format": "A4x10"}),
+        json!({"format": "A3x2.5"}),
         json!({"format": 4}),
         json!({"landscape": true}),
         json!({"landscape": "yes"}),

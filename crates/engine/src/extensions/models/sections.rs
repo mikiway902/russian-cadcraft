@@ -14,8 +14,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 // Separate from the linked-view app: clipboard identity remapping must retain this small policy.
 const STYLE: &str = "CADCRAFTGOST_SECTION_STYLE";
-const MAX_COORD: f64 = 1_000_000.;
-const MAX_CAP_EDGES: usize = 10_000;
+pub(super) const MAX_COORD: f64 = 1_000_000.;
+pub(super) const MAX_CAP_EDGES: usize = 10_000;
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 pub(super) enum Presentation {
@@ -55,7 +55,7 @@ fn presentation(p: &Value) -> Result<Presentation> {
 
 pub(super) fn specs() -> Vec<CommandSpec> {
     vec![CommandSpec::new("gost.model.section", "Create Exact Model Section", section)
-        .params("{id,plane:{origin:[x,y,z],normal:[x,y,z]},kept_side:positive|negative,presentation?:cutaway|detached|imposed,source_view?:HEX,label?:string|null,projection_link?:bool (source-bound default true),up?,layout?,at?,scale?,hidden?,accept_incomplete?,exclude_bodies?}; frozen native geometry; eligible linked same-scale sections with no explicit label use verified symmetry-axis notation; symmetry_axis is a canonical derived hint, not a free orientation; placement and MOVE are constrained unless projection_link:false")]
+        .params("{id,plane:{origin:[x,y,z],normal:[x,y,z]},kept_side:positive|negative,presentation?:cutaway|detached|imposed,source_view?:HEX,label?:string|null,projection_link?:bool (source-bound default true),up?,layout?,at?,scale?,hidden?,accept_incomplete?,exclude_bodies?}; frozen native geometry; detached/imposed restore native axial-cavity entry contours without changing material hatch; restore_axial_cavities is derived from presentation; eligible linked same-scale sections with no explicit label use verified symmetry-axis notation; symmetry_axis is a canonical derived hint, not a free orientation; placement and MOVE are constrained unless projection_link:false")]
 }
 fn vec(v: [f64; 3]) -> Vec3 {
     Vec3::new(v[0], v[1], v[2])
@@ -84,6 +84,7 @@ pub fn request(p: &Value) -> Result<SectionRequest> {
             "label",
             "projection_link",
             "symmetry_axis",
+            "restore_axial_cavities",
             "up",
             "layout",
             "at",
@@ -93,7 +94,11 @@ pub fn request(p: &Value) -> Result<SectionRequest> {
             "exclude_bodies",
         ],
     )?;
-    presentation(p)?;
+    let presentation = presentation(p)?;
+    let restore_axial_cavities = !presentation.draws_projection();
+    if p.get("restore_axial_cavities").is_some() && super::flag(p, "restore_axial_cavities", restore_axial_cavities)? != restore_axial_cavities {
+        return Err(err("restore_axial_cavities must match the canonical section presentation"));
+    }
     text(p, "id")?;
     if p.get("source_view").is_some() {
         let source = text(p, "source_view")?;
@@ -186,6 +191,7 @@ pub fn request(p: &Value) -> Result<SectionRequest> {
         direction: array(direction),
         up: array(up),
         symmetry_axis,
+        restore_axial_cavities,
         exclude_bodies,
     })
 }
@@ -201,6 +207,7 @@ fn canonical_request(s: &Session, p: &Value, store: &super::Store) -> Result<(Va
     model(store, text(p, "id")?)?;
     let source = super::section_notation::select(s.doc()?, store, p, &request, &opts)?;
     let mut canonical = p.clone();
+    canonical["restore_axial_cavities"] = json!(request.restore_axial_cavities);
     if let Some(source) = source {
         let enabled = super::flag(p, "projection_link", true)?;
         canonical["projection_link"] = json!(enabled);
@@ -236,7 +243,7 @@ pub fn apply(s: &mut Session, id: &str, expected_sha: &str, p: &Value, section: 
     s.execute_prepared("gost.model.section", p, |s| install(s, id, expected_sha, p, section))
 }
 
-fn ends(edge: &HatchEdge) -> [Vec2; 2] {
+pub(super) fn ends(edge: &HatchEdge) -> [Vec2; 2] {
     match edge {
         HatchEdge::Segment(s) => [s.start(), s.end()],
         HatchEdge::Ellipse { ellipse, ccw } => {
@@ -295,7 +302,7 @@ fn hatch_angle(section: &Section, source_body: usize) -> f64 {
     [45_f64, 30., 60.].into_iter().map(|d| sign * d.to_radians()).find(|a| !conflict(*a)).unwrap_or(sign * 30_f64.to_radians())
 }
 
-fn outline(edge: &HatchEdge) -> EntityKind {
+pub(super) fn outline(edge: &HatchEdge) -> EntityKind {
     match edge {
         HatchEdge::Segment(Segment::Line(line)) => EntityKind::Line(cadcraft_doc::Line { a: line.a.to3(0.), b: line.b.to3(0.) }),
         HatchEdge::Segment(Segment::Arc { arc, .. }) if arc.sweep() >= cadcraft_geom::TAU => {
@@ -323,9 +330,14 @@ struct CircularAxes {
 
 fn circular_centers(section: &Section) -> BTreeMap<(u64, u64), CircularAxes> {
     let mut centers = BTreeMap::new();
-    for cap in &section.caps {
-        let Some(ring) = cap.loops.first() else { continue };
-        let [HatchEdge::Segment(Segment::Arc { arc, .. })] = ring.edges.as_slice() else { continue };
+    let material = section
+        .caps
+        .iter()
+        .filter(|cap| !cap.outline_omissions.iter().any(|range| range.loop_index == 0))
+        .filter_map(|cap| cap.loops.first().map(|ring| ring.edges.as_slice()));
+    let restored = section.outlines.iter().filter(|contour| contour.closed).map(|contour| contour.edges.as_slice());
+    for edges in material.chain(restored) {
+        let [HatchEdge::Segment(Segment::Arc { arc, .. })] = edges else { continue };
         if arc.sweep() < cadcraft_geom::TAU {
             continue;
         }
@@ -342,8 +354,10 @@ fn circular_centers(section: &Section) -> BTreeMap<(u64, u64), CircularAxes> {
 
 pub(super) fn bounds(section: &Section, p: &Value, hidden: bool) -> Result<cadcraft_geom::Bounds2> {
     let mut bounds = cadcraft_geom::Bounds2::EMPTY;
-    for edge in section.caps.iter().flat_map(|cap| &cap.loops).flat_map(|ring| &ring.edges) {
-        bounds = bounds.union(&super::projections::curve_bounds(&outline(edge))?);
+    for edge in
+        section.caps.iter().flat_map(|cap| &cap.loops).flat_map(|ring| &ring.edges).chain(section.outlines.iter().flat_map(|contour| &contour.edges))
+    {
+        bounds = bounds.union(&super::projections::hatch_edge_bounds(edge)?);
     }
     if presentation(p)?.draws_projection() {
         for entity in &section.projection.entities {
@@ -359,9 +373,10 @@ pub(super) fn bounds(section: &Section, p: &Value, hidden: bool) -> Result<cadcr
 }
 
 fn check_symmetry(section: &Section, request: &SectionRequest) -> Result<()> {
-    let expected = request.symmetry_axis.filter(|_| section.caps.len() == 1);
-    if section.symmetry.is_some() != expected.is_some() {
-        return Err(err("section symmetry report differs from its canonical request/cap count"));
+    let body = section.caps.first().map(|cap| cap.source_body);
+    let expected = request.symmetry_axis.filter(|_| body.is_some() && section.caps.iter().all(|cap| Some(cap.source_body) == body));
+    if section.symmetry.is_some() != expected.is_some() || section.axis_span.is_some() != expected.is_some() {
+        return Err(err("section symmetry report/span differs from its canonical request/body count"));
     }
     if let Some(proof) = &section.symmetry {
         let axis = expected.ok_or_else(|| err("unexpected section symmetry report"))?;
@@ -372,7 +387,7 @@ fn check_symmetry(section: &Section, request: &SectionRequest) -> Result<()> {
         {
             return Err(err("invalid native section symmetry report"));
         }
-        let outer = section.caps.first().and_then(|cap| cap.conservative_bounds()).ok_or_else(|| err("symmetry cap bounds unavailable"))?;
+        let outer = section.conservative_bounds().ok_or_else(|| err("symmetry native bounds unavailable"))?;
         let center = Vec2::new(proof.center[0], proof.center[1]);
         if center.x < outer.min.x - proof.tolerance_mm
             || center.x > outer.max.x + proof.tolerance_mm
@@ -380,6 +395,21 @@ fn check_symmetry(section: &Section, request: &SectionRequest) -> Result<()> {
             || center.y > outer.max.y + proof.tolerance_mm
         {
             return Err(err("section symmetry centre lies outside its native cap"));
+        }
+        let [lo, hi] = section.axis_span.ok_or_else(|| err("section symmetry axis span missing"))?;
+        let direction = Vec2::new(axis[0], axis[1]);
+        let minimum = Vec2::new(if direction.x < 0. { outer.max.x } else { outer.min.x }, if direction.y < 0. { outer.max.y } else { outer.min.y })
+            .dot(direction);
+        let maximum = Vec2::new(if direction.x < 0. { outer.min.x } else { outer.max.x }, if direction.y < 0. { outer.min.y } else { outer.max.y })
+            .dot(direction);
+        if !lo.is_finite()
+            || !hi.is_finite()
+            || lo >= hi
+            || ((lo + hi) * 0.5 - center.dot(direction)).abs() > proof.tolerance_mm
+            || lo < minimum - proof.tolerance_mm
+            || hi > maximum + proof.tolerance_mm
+        {
+            return Err(err("section symmetry span differs from native geometry bounds/centre"));
         }
     }
     Ok(())
@@ -459,9 +489,12 @@ fn install(s: &mut Session, id: &str, expected_sha: &str, p: &Value, mut section
         let provenance = &cap.provenance;
         if provenance["kind"] != "half_space_boolean_history"
             || provenance["topology_identity"] != "section_result_local_only"
-            || provenance["boundary_operation"] != "exact_planar_difference_from_original_coplanar_faces"
+            || !matches!(
+                provenance["boundary_operation"].as_str(),
+                Some("exact_planar_difference_from_original_coplanar_faces" | "native_coplanar_sheet_difference_from_original_coplanar_faces")
+            )
             || !provenance["face_origins"].as_array().is_some_and(|v| !v.is_empty())
-            || !provenance["planar_read_tolerance_mm"].as_f64().is_some_and(|v| v.is_finite() && v > 0.)
+            || !provenance["planar_read_tolerance_mm"].as_f64().is_some_and(|v| v.is_finite() && v > 0. && v <= 1e-3)
             || provenance["curve_contract"] != "upstream_exact_native_planar_read_with_reported_recognition_tolerance_not_symbolic_certificate"
         {
             return Err(err("section cap lacks exact boolean/planar recognition provenance"));
@@ -471,6 +504,7 @@ fn install(s: &mut Session, id: &str, expected_sha: &str, p: &Value, mut section
             check_loop(ring, i == 0, tolerance, &mut edge_budget)?;
         }
     }
+    let omitted_outlines = super::section_contours::validate(&section, &request, &m.metadata, &mut edge_budget)?;
     check_symmetry(&section, &request)?;
     if section.status == SectionStatus::Empty || section.caps.is_empty() {
         let projection = &section.projection;
@@ -514,19 +548,9 @@ fn install(s: &mut Session, id: &str, expected_sha: &str, p: &Value, mut section
             "drawing_mutated":false,"plane":section.plane,"kept_side":section.kept_side,"bodies":section.bodies,
             "quality":section.projection.quality,"topology_identity":"section_result_local_only"}));
     }
-    if !presentation.draws_projection() {
-        for body in &section.bodies {
-            // Adjacent caps are not yet unioned and axial-hole conventions can join a
-            // geometric split: do not classify every multi-cap payload as clause 7.10.
-            if section.caps.iter().filter(|cap| cap.source_body == body.source_body).count() > 1 {
-                return Err(err("multiple cross-section cap regions need component/convention review (GOST 2.305-2008 7.9-7.10); use cutaway"));
-            }
-        }
-    }
-    let mut centers = circular_centers(&section);
-    let circle_radius = if section.caps.len() == 1 { centers.values().next().map(|g| g.radius) } else { None };
-    let notation = super::section_notation::prepare(s.doc()?, &store, p, &request, &mut opts, &section, circle_radius)?;
+    let notation = super::section_notation::prepare(s.doc()?, &store, p, &request, &mut opts, &section)?;
     let symmetry_axis = notation.as_ref().and_then(|n| n.axis_direction());
+    let mut centers = circular_centers(&section);
     let mut angles = BTreeMap::new();
     for cap in &section.caps {
         angles.entry(cap.source_body).or_insert_with(|| hatch_angle(&section, cap.source_body));
@@ -552,7 +576,8 @@ fn install(s: &mut Session, id: &str, expected_sha: &str, p: &Value, mut section
                 }
             }
             json!({"source_body":c.source_body,"source_placement":c.source_placement,"result_body":c.result_body,
-            "face":c.face,"loops":c.loops.len(),"hatch_angle":angles[&c.source_body],"provenance":provenance})
+            "face":c.face,"loops":c.loops.len(),"hatch_angle":angles[&c.source_body],"provenance":provenance,
+            "outline_omissions":c.outline_omissions.iter().map(|range| json!({"loop":range.loop_index,"start":range.start,"end":range.end,"outline":range.outline})).collect::<Vec<_>>()})
         })
         .collect();
     let axis_count = centers.values_mut().try_fold(0_usize, |sum, group| {
@@ -566,7 +591,11 @@ fn install(s: &mut Session, id: &str, expected_sha: &str, p: &Value, mut section
         "association":"frozen_editable_not_associative_topology","hatch_spacing_paper_mm":3.,"model_units_per_paper_mm":opts.scale,
         "presentation":presentation.name(),
         "symmetry":section.symmetry,
-        "visible_geometry":if presentation.draws_projection() {"cut_caps_and_retained_body_projection"}else{"intersection_regions_only"},
+        "axis_span_mm":section.axis_span,"outlines":super::section_contours::audit(&section),
+        "retained_projection_drawn":presentation.draws_projection(),
+        "visible_geometry":if presentation.draws_projection() {"cut_caps_and_retained_body_projection"}
+            else if section.outlines.is_empty() {"intersection_regions_only"}
+            else {"material_regions_with_native_axial_cavity_contours"},
         "circular_center_axes":{"groups":centers.len(),"entities":axis_count,"extension_policy":"automatic_3_to_4_5_paper_mm","association":"frozen_with_view"}});
     let caption = if let Some(notation) = &notation {
         audit["notation"] = notation.audit();
@@ -575,7 +604,11 @@ fn install(s: &mut Session, id: &str, expected_sha: &str, p: &Value, mut section
         None
     };
     let symmetry_count = notation.as_ref().map_or(0, |n| n.axis_count());
-    let outline_count = if presentation.draws_projection() { 0 } else { edge_budget };
+    let outline_count = if presentation.draws_projection() {
+        0
+    } else {
+        edge_budget.checked_sub(omitted_outlines).ok_or_else(|| err("section visible outline count underflow"))?
+    };
     let entity_count = section
         .caps
         .len()
@@ -591,17 +624,14 @@ fn install(s: &mut Session, id: &str, expected_sha: &str, p: &Value, mut section
     }
     let mut entities = Vec::with_capacity(entity_count);
     for cap in section.caps {
-        if !presentation.draws_projection() {
-            for edge in cap.loops.iter().flat_map(|ring| &ring.edges) {
-                entities.push((Common { layer: outline_layer.into(), ..Common::default() }, outline(edge)));
-            }
-        }
+        // Keep the hatch below its borders without copying its loops.
+        let hatch_index = entities.len();
         entities.push((
             Common { layer: "GOST-HATCH".into(), ..Common::default() },
             EntityKind::Hatch(Hatch {
                 pattern: "GOST-METAL".into(),
                 solid: false,
-                loops: cap.loops,
+                loops: Vec::new(),
                 scale: 1.,
                 angle: angles[&cap.source_body],
                 associative: false,
@@ -613,7 +643,13 @@ fn install(s: &mut Session, id: &str, expected_sha: &str, p: &Value, mut section
                 pattern_lines: vec![PatternLine { angle: 0., origin: (0., 0.), delta: (0., 3. * opts.scale), dashes: Vec::new() }],
             }),
         ));
+        if !presentation.draws_projection() {
+            super::section_contours::append_material(&mut entities, &cap, outline_layer);
+        }
+        let Some((_, EntityKind::Hatch(hatch))) = entities.get_mut(hatch_index) else { return Err(err("native section hatch slot corrupted")) };
+        hatch.loops = cap.loops;
     }
+    super::section_contours::append_restored(&mut entities, section.outlines, outline_layer);
     for group in centers.into_values() {
         let first = entities.len();
         if let Some(axis) = symmetry_axis {

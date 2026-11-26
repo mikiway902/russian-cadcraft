@@ -361,7 +361,6 @@ pub(super) fn prepare(
     request: &SectionRequest,
     opts: &mut Options,
     section: &Section,
-    circle_radius: Option<f64>,
 ) -> Result<Option<Prepared>> {
     let Some(Selected { view, insert, origin, normal, x, y, imposed, .. }) = select(d, store, p, request, opts)? else { return Ok(None) };
     let source_handle = handle(&view.handle)?;
@@ -403,8 +402,8 @@ pub(super) fn prepare(
     let mut marks = Vec::new();
     let symmetry = if let Some(proof) = symmetry {
         let axis = Vec2::new(proof.axis[0], proof.axis[1]);
-        let corners = [bounds.min, Vec2::new(bounds.min.x, bounds.max.y), bounds.max, Vec2::new(bounds.max.x, bounds.min.y)];
-        let radius = circle_radius.unwrap_or_else(|| corners.iter().fold(0_f64, |r, p| r.max((*p - center).dot(axis).abs())));
+        let [lo, hi] = section.axis_span.ok_or_else(|| err("verified symmetry requires a native axis span"))?;
+        let radius = (hi - lo) * 0.5;
         let extension = axes::default_extension(radius, opts.scale)?;
         let pattern = axes::AxisPattern::new(radius, opts.scale, extension)?;
         ready(d, if pattern.count() == 2 { "GOST-THIN" } else { "GOST-CENTER" })?;

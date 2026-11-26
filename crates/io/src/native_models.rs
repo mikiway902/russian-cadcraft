@@ -141,6 +141,7 @@ pub fn section(path: &str, expected_sha: &str, request: &SectionRequest) -> Resu
                 "kept_side": request.kept_side, "direction": request.direction, "up": request.up,
                 "exclude_bodies": request.exclude_bodies, "require_analytic": false,
                 "symmetry_axis": request.symmetry_axis,
+                "restore_axial_cavities": request.restore_axial_cavities,
             }),
         )?;
         check_source(&value, &entry.source)?;

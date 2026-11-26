@@ -1,5 +1,5 @@
 //! Book properties edit the same authoritative engine records used by CLI/MCP.
-use super::Editor;
+use super::{Editor, sheet_formats};
 use crate::CadApp;
 use crate::managers::{Action, no_drawing, set_temp, temp};
 use egui::vec2;
@@ -165,6 +165,7 @@ pub(super) fn dialog(app: &mut CadApp, ctx: &egui::Context, name: &str, open: &m
                     action = Some(("gost.document", json!({"fields":st.common})));
                 }
             } else {
+                let formats = sheet_formats(app, ctx);
                 let old = st.selected.clone();
                 craft_ui::ComboBox::from_id_salt("gost_existing_sheet").selected_text(&st.selected).show_ui(ui, |ui| {
                     if let Some(sheets) = st.report["sheets"].as_array() {
@@ -186,18 +187,29 @@ pub(super) fn dialog(app: &mut CadApp, ctx: &egui::Context, name: &str, open: &m
                 }
                 ui.horizontal(|ui| {
                     ui.label(crate::tl!("Paper format"));
-                    craft_ui::ComboBox::from_id_salt("gost_existing_format").selected_text(&st.format).show_ui(ui, |ui| {
-                        for f in ["A4", "A3", "A2", "A1", "A0"] {
-                            ui.selectable_value(&mut st.format, f.into(), f);
-                        }
+                    ui.add_enabled_ui(formats.is_ok(), |ui| {
+                        craft_ui::ComboBox::from_id_salt("gost_existing_format").selected_text(&st.format).show_ui(ui, |ui| {
+                            if let Ok(formats) = formats.as_ref() {
+                                for f in formats {
+                                    if ui.selectable_label(st.format == f.format, &f.format).clicked() {
+                                        st.format.clone_from(&f.format);
+                                    }
+                                }
+                            }
+                        });
                     });
                     if st.format == "A4" {
                         st.landscape = false;
                     }
-                    ui.add_enabled_ui(st.format != "A4", |ui| {
+                    let landscape_allowed = st.format != "A4"
+                        && formats.as_ref().as_ref().is_ok_and(|formats| formats.iter().any(|f| f.format == st.format && f.landscape_allowed));
+                    ui.add_enabled_ui(landscape_allowed, |ui| {
                         ui.checkbox(&mut st.landscape, crate::tl!("Landscape"));
                     });
                 });
+                if let Err(e) = formats.as_ref() {
+                    ui.colored_label(ui.visuals().error_fg_color, e);
+                }
                 ui.checkbox(&mut st.automatic, crate::tl!("Automatic drawing-book sheet"));
                 ui.label(crate::tl!("Turning automatic mode off makes this an independent sheet, excluded from book numbering."));
                 egui::Grid::new("gost_local_fields").num_columns(2).show(ui, |ui| {
@@ -206,7 +218,7 @@ pub(super) fn dialog(app: &mut CadApp, ctx: &egui::Context, name: &str, open: &m
                             || tag.starts_with("REV")
                             || tag.contains("INVENTORY")
                             || tag == "COPIED_BY"
-                            || (!st.automatic && matches!(tag.as_str(), "SHEET" | "SHEETS"));
+                            || (!st.automatic && tag != "FORMAT");
                         if !local {
                             continue;
                         }
@@ -215,7 +227,7 @@ pub(super) fn dialog(app: &mut CadApp, ctx: &egui::Context, name: &str, open: &m
                         ui.end_row();
                     }
                 });
-                if ui.add_enabled(!editor.conflict, egui::Button::new(crate::tl!("Apply sheet properties"))).clicked() {
+                if ui.add_enabled(!editor.conflict && formats.is_ok(), egui::Button::new(crate::tl!("Apply sheet properties"))).clicked() {
                     let fields: BTreeMap<_, _> = st
                         .local
                         .iter()
@@ -224,7 +236,7 @@ pub(super) fn dialog(app: &mut CadApp, ctx: &egui::Context, name: &str, open: &m
                                 || k.starts_with("REV")
                                 || k.contains("INVENTORY")
                                 || k.as_str() == "COPIED_BY"
-                                || (!st.automatic && matches!(k.as_str(), "SHEET" | "SHEETS"))
+                                || (!st.automatic && k.as_str() != "FORMAT")
                         })
                         .map(|(k, v)| (k.clone(), v.clone()))
                         .collect();

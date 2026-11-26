@@ -30,7 +30,7 @@ const ROLES: [(&str, &str); 6] = [
 pub(super) fn specs() -> Vec<CommandSpec> {
     vec![CommandSpec::new(CMD, "GOST Drawing Sheet", run)
         .menu(&["Format", "GOST", "GOST Drawing Sheet"])
-        .params("{layout?: unique name (default GOST1, GOST2, …), format?: A4|A3|A2|A1|A0 (A4), landscape?: bool (false; A4 portrait only), form?: \"1\"|\"2a\" (1), fields?: {ATTRIBUTE_TAG: string} (case-insensitive; see returned fields), font?, scale?} → {layout, block, insert, width, height, form, fields, warnings, limitations}")]
+        .params("{layout?: unique name (default GOST1, GOST2, …), format?: tabulated GOST 2.301 format (A4; see gost.sheet.formats), landscape?: bool (false; basic A4 portrait only), form?: \"1\"|\"2a\" (1), fields?: {ATTRIBUTE_TAG: string} (case-insensitive; see returned fields), font?, scale?} → {layout, block, insert, width, height, form, fields, warnings, limitations}")]
 }
 
 struct SheetParams {
@@ -58,15 +58,10 @@ impl SheetParams {
                 return Err(bad(CMD, format!("unknown parameter `{key}`")));
             }
         }
-        let format = string_param(p, "format", "A4")?.to_ascii_uppercase();
-        let portrait = match format.as_str() {
-            "A4" => (210.0, 297.0),
-            "A3" => (297.0, 420.0),
-            "A2" => (420.0, 594.0),
-            "A1" => (594.0, 841.0),
-            "A0" => (841.0, 1189.0),
-            _ => return Err(bad(CMD, "`format` must be A4, A3, A2, A1 or A0")),
-        };
+        let &(code, width, height) = super::formats::named(string_param(p, "format", "A4")?)
+            .ok_or_else(|| bad(CMD, "`format` must be a tabulated GOST format; see gost.sheet.formats"))?;
+        let format = code.to_owned();
+        let portrait = (width, height);
         let landscape = match p.get("landscape") {
             None => false,
             Some(v) => v.as_bool().ok_or_else(|| bad(CMD, "`landscape` must be a boolean"))?,
@@ -615,14 +610,8 @@ pub(super) fn rebuild(
     format: &str,
     landscape: bool,
 ) -> Result<()> {
-    let portrait = match format {
-        "A4" => (210.0, 297.0),
-        "A3" => (297.0, 420.0),
-        "A2" => (420.0, 594.0),
-        "A1" => (594.0, 841.0),
-        "A0" => (841.0, 1189.0),
-        _ => return Err(bad(CMD, "unsupported basic sheet format")),
-    };
+    let &(format, width, height) = super::formats::named(format).ok_or_else(|| bad(CMD, "unsupported sheet format; see gost.sheet.formats"))?;
+    let portrait = (width, height);
     if format == "A4" && landscape {
         return Err(bad(CMD, "A4 must be portrait"));
     }

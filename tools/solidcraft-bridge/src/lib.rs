@@ -38,6 +38,8 @@ const MAX_TOPOLOGY: usize = 10_000;
 const MAX_REFERENCES: usize = 100_000;
 const MAX_DEPTH: usize = 32;
 const MAX_TRACKS: usize = 4096;
+const MAX_OUTPUT_SEGMENTS: usize = 100_000;
+const MAX_OUTPUT_CONTROLS: usize = 1_000_000;
 const MAX_RAYS: usize = 500_000;
 const WORK_SECONDS: u64 = 30;
 
@@ -232,10 +234,11 @@ impl Worker {
                         "native_continuity": "same_canonical_path_and_full_document_except_literal_independent_sizes_or_simple_extrude_distance/1",
                         "unverified_names": "snapshot_only_never_promoted_or_nearest_matched",
                         "step_iges": "payload_scoped_only"},
-                    "section": {"protocol": "cadcraft-section/2", "operation": "exact_half_space_boolean_then_raw_hlr",
+                    "section": {"protocol": "cadcraft-section/3", "operation": "exact_half_space_boolean_then_raw_hlr",
                         "kept_side": ["positive", "negative"], "view": "normal_to_plane_looking_into_kept_side",
                         "caps": "exact_planar_segments_outer_ccw_holes_cw_no_polygonization",
-                        "symmetry": "optional_unit_native_cap_xy_axis_single_cap_material_reflection_difference",
+                        "axial_cavities": "optional_native_selective_untrim_fresh_sheet_clip_contours_with_exact_cap_omission_ancestry",
+                        "symmetry": "optional_unit_native_xy_axis_whole_material_group_and_displayed_linework_native_certificates",
                         "symmetry_tolerance_mm": [1e-9, 1e-6],
                         "topology_identity": "section_result_local_only",
                         "excluded_body_indices": "original_v1_load_body_indices",
@@ -383,7 +386,18 @@ impl Worker {
 
     fn view(&self, request: ViewQuery) -> Result<Value, Error> {
         let model = self.model.as_ref().ok_or(Error::NoModel)?;
-        projection(model, &model.bodies, request, &Budget::new())
+        projection(model, &model.bodies, request, &Budget::new(), None)
+    }
+}
+
+fn native_controls(segment: &solidcore_record::Seg2) -> usize {
+    use solidcore_record::Seg2;
+    match segment {
+        Seg2::Line { .. } => 2,
+        Seg2::Arc { .. } => 1,
+        Seg2::Cubic { .. } => 4,
+        Seg2::Conic { .. } => 3,
+        Seg2::Bezier { .. } => 10,
     }
 }
 
@@ -393,7 +407,10 @@ fn projection(model: &Model, bodies: &[LoadedBody], request: ViewQuery, budget: 
         return Err(Error::StaleModel);
     }
     let view = hlr::View::new(vector(request.direction)?, vector(request.up)?).map_err(|e| Error::Parameters(e.to_string()))?;
-    let options = hlr::Options { tangent_edges: true, freeform: false, trim_samples: 256, max_tracks: MAX_TRACKS, max_rays: MAX_RAYS, threads: 1 };
+    // The native API checks tracks before tracing/allocation. Its geometry-piece vectors
+    // have no caller-supplied allocator limit; count them before allocating the wire tree.
+    let max_tracks = remaining_section_geometry.map_or(MAX_TRACKS, |(segments, _)| segments.min(MAX_TRACKS));
+    let options = hlr::Options { tangent_edges: true, freeform: false, trim_samples: 256, max_tracks, max_rays: MAX_RAYS, threads: 1 };
     let mut prepared = Vec::with_capacity(bodies.len());
     let mut placements = Vec::with_capacity(bodies.len());
     for (index, imported) in bodies.iter().enumerate() {
@@ -406,6 +423,19 @@ fn projection(model: &Model, bodies: &[LoadedBody], request: ViewQuery, budget: 
     }
     let drawing = hlr::hidden_lines(&prepared, &placements, &view, &options, &|| budget.cancelled()).map_err(|e| Error::Geometry(e.to_string()))?;
     budget.check()?;
+    if let Some((remaining_segments, remaining_controls)) = remaining_section_geometry {
+        let mut segments = 0usize;
+        let mut controls = 0usize;
+        for piece in drawing.lines.iter().flat_map(|l| &l.pieces) {
+            segments = segments.checked_add(piece.geometry.len()).ok_or(Error::Limit("section aggregate HLR geometry overflow"))?;
+            for segment in &piece.geometry {
+                controls = controls.checked_add(native_controls(segment)).ok_or(Error::Limit("section aggregate HLR controls overflow"))?;
+            }
+            if segments > remaining_segments || controls > remaining_controls {
+                return Err(Error::Limit("section aggregate cap/outline/HLR native geometry"));
+            }
+        }
+    }
     let mut quality = Quality {
         unsupported_faces: drawing.unsupported.len(),
         unsupported_trims: prepared.iter().map(|p| p.report.unsupported_trims.len()).sum(),

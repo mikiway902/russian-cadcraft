@@ -1,0 +1,644 @@
+{
+  "date": "2026-11-23",
+  "scope": "Standalone 2D additional sheet formats; 3D work remains deferred",
+  "standard": "ГОСТ 2.301-68, tables 1–2",
+  "source": "https://www.kontur-extern.ru/info/normativ/document/9/347808-edinaya-sistema-konstruktorskoy-dokumentatsii-formaty-gost-2-301-68",
+  "catalog_source": "data/gost/standards-catalog.json: gost-2-301.basic-sizes and gost-2-301.additional-sizes",
+  "checks": {
+    "gost_engine_tests": 78,
+    "final_book_regression": "PASS",
+    "engine_ui_all_target_clippy": "PASS -D warnings",
+    "desktop_cli_build": "PASS",
+    "pdf_size_tolerance_mm": 0.01,
+    "pdf_max_abs_error_mm": 0.0016944444446380658,
+    "all_additional_dxf_reopen_book_sync": "PASS 38 format/orientation cases",
+    "unavailable_3d_worker": "/nonexistent/deferred-3d-worker"
+  },
+  "pdf_proof": {
+    "dxf": "target/coexistence/proof/additional-formats-all.dxf",
+    "catalog": {
+      "A4": [
+        210.0,
+        297.0
+      ],
+      "A3": [
+        297.0,
+        420.0
+      ],
+      "A2": [
+        420.0,
+        594.0
+      ],
+      "A1": [
+        594.0,
+        841.0
+      ],
+      "A0": [
+        841.0,
+        1189.0
+      ],
+      "A0x2": [
+        1189.0,
+        1682.0
+      ],
+      "A0x3": [
+        1189.0,
+        2523.0
+      ],
+      "A1x3": [
+        841.0,
+        1783.0
+      ],
+      "A1x4": [
+        841.0,
+        2378.0
+      ],
+      "A2x3": [
+        594.0,
+        1261.0
+      ],
+      "A2x4": [
+        594.0,
+        1682.0
+      ],
+      "A2x5": [
+        594.0,
+        2102.0
+      ],
+      "A3x3": [
+        420.0,
+        891.0
+      ],
+      "A3x4": [
+        420.0,
+        1189.0
+      ],
+      "A3x5": [
+        420.0,
+        1486.0
+      ],
+      "A3x6": [
+        420.0,
+        1783.0
+      ],
+      "A3x7": [
+        420.0,
+        2080.0
+      ],
+      "A4x3": [
+        297.0,
+        630.0
+      ],
+      "A4x4": [
+        297.0,
+        841.0
+      ],
+      "A4x5": [
+        297.0,
+        1051.0
+      ],
+      "A4x6": [
+        297.0,
+        1261.0
+      ],
+      "A4x7": [
+        297.0,
+        1471.0
+      ],
+      "A4x8": [
+        297.0,
+        1682.0
+      ],
+      "A4x9": [
+        297.0,
+        1892.0
+      ]
+    },
+    "pdfs": [
+      {
+        "layout": "A0x2-P",
+        "format": "A0x2",
+        "expected_mm": [
+          1189,
+          1682
+        ],
+        "pdf_mm": [
+          1188.9986944444443,
+          1681.998583333333
+        ],
+        "pdf": "target/coexistence/proof/additional-A0x2-P.pdf"
+      },
+      {
+        "layout": "A0x2-L",
+        "format": "A0x2",
+        "expected_mm": [
+          1682,
+          1189
+        ],
+        "pdf_mm": [
+          1681.998583333333,
+          1188.9986944444443
+        ],
+        "pdf": "target/coexistence/proof/additional-A0x2-L.pdf"
+      },
+      {
+        "layout": "A0x3-P",
+        "format": "A0x3",
+        "expected_mm": [
+          1189,
+          2523
+        ],
+        "pdf_mm": [
+          1188.9986944444443,
+          2522.9996388888885
+        ],
+        "pdf": "target/coexistence/proof/additional-A0x3-P.pdf"
+      },
+      {
+        "layout": "A0x3-L",
+        "format": "A0x3",
+        "expected_mm": [
+          2523,
+          1189
+        ],
+        "pdf_mm": [
+          2522.9996388888885,
+          1188.9986944444443
+        ],
+        "pdf": "target/coexistence/proof/additional-A0x3-L.pdf"
+      },
+      {
+        "layout": "A1x3-P",
+        "format": "A1x3",
+        "expected_mm": [
+          841,
+          1783
+        ],
+        "pdf_mm": [
+          841.0010555555556,
+          1782.998861111111
+        ],
+        "pdf": "target/coexistence/proof/additional-A1x3-P.pdf"
+      },
+      {
+        "layout": "A1x3-L",
+        "format": "A1x3",
+        "expected_mm": [
+          1783,
+          841
+        ],
+        "pdf_mm": [
+          1782.998861111111,
+          841.0010555555556
+        ],
+        "pdf": "target/coexistence/proof/additional-A1x3-L.pdf"
+      },
+      {
+        "layout": "A1x4-P",
+        "format": "A1x4",
+        "expected_mm": [
+          841,
+          2378
+        ],
+        "pdf_mm": [
+          841.0010555555556,
+          2378.0009166666664
+        ],
+        "pdf": "target/coexistence/proof/additional-A1x4-P.pdf"
+      },
+      {
+        "layout": "A1x4-L",
+        "format": "A1x4",
+        "expected_mm": [
+          2378,
+          841
+        ],
+        "pdf_mm": [
+          2378.0009166666664,
+          841.0010555555556
+        ],
+        "pdf": "target/coexistence/proof/additional-A1x4-L.pdf"
+      },
+      {
+        "layout": "A2x3-P",
+        "format": "A2x3",
+        "expected_mm": [
+          594,
+          1261
+        ],
+        "pdf_mm": [
+          594.0001666666666,
+          1261.0006388888887
+        ],
+        "pdf": "target/coexistence/proof/additional-A2x3-P.pdf"
+      },
+      {
+        "layout": "A2x3-L",
+        "format": "A2x3",
+        "expected_mm": [
+          1261,
+          594
+        ],
+        "pdf_mm": [
+          1261.0006388888887,
+          594.0001666666666
+        ],
+        "pdf": "target/coexistence/proof/additional-A2x3-L.pdf"
+      },
+      {
+        "layout": "A2x4-P",
+        "format": "A2x4",
+        "expected_mm": [
+          594,
+          1682
+        ],
+        "pdf_mm": [
+          594.0001666666666,
+          1681.998583333333
+        ],
+        "pdf": "target/coexistence/proof/additional-A2x4-P.pdf"
+      },
+      {
+        "layout": "A2x4-L",
+        "format": "A2x4",
+        "expected_mm": [
+          1682,
+          594
+        ],
+        "pdf_mm": [
+          1681.998583333333,
+          594.0001666666666
+        ],
+        "pdf": "target/coexistence/proof/additional-A2x4-L.pdf"
+      },
+      {
+        "layout": "A2x5-P",
+        "format": "A2x5",
+        "expected_mm": [
+          594,
+          2102
+        ],
+        "pdf_mm": [
+          594.0001666666666,
+          2102.0016944444446
+        ],
+        "pdf": "target/coexistence/proof/additional-A2x5-P.pdf"
+      },
+      {
+        "layout": "A2x5-L",
+        "format": "A2x5",
+        "expected_mm": [
+          2102,
+          594
+        ],
+        "pdf_mm": [
+          2102.0016944444446,
+          594.0001666666666
+        ],
+        "pdf": "target/coexistence/proof/additional-A2x5-L.pdf"
+      },
+      {
+        "layout": "A3x3-P",
+        "format": "A3x3",
+        "expected_mm": [
+          420,
+          891
+        ],
+        "pdf_mm": [
+          419.9995833333333,
+          891.0002499999999
+        ],
+        "pdf": "target/coexistence/proof/additional-A3x3-P.pdf"
+      },
+      {
+        "layout": "A3x3-L",
+        "format": "A3x3",
+        "expected_mm": [
+          891,
+          420
+        ],
+        "pdf_mm": [
+          891.0002499999999,
+          419.9995833333333
+        ],
+        "pdf": "target/coexistence/proof/additional-A3x3-L.pdf"
+      },
+      {
+        "layout": "A3x4-P",
+        "format": "A3x4",
+        "expected_mm": [
+          420,
+          1189
+        ],
+        "pdf_mm": [
+          419.9995833333333,
+          1188.9986944444443
+        ],
+        "pdf": "target/coexistence/proof/additional-A3x4-P.pdf"
+      },
+      {
+        "layout": "A3x4-L",
+        "format": "A3x4",
+        "expected_mm": [
+          1189,
+          420
+        ],
+        "pdf_mm": [
+          1188.9986944444443,
+          419.9995833333333
+        ],
+        "pdf": "target/coexistence/proof/additional-A3x4-L.pdf"
+      },
+      {
+        "layout": "A3x5-P",
+        "format": "A3x5",
+        "expected_mm": [
+          420,
+          1486
+        ],
+        "pdf_mm": [
+          419.9995833333333,
+          1485.9987777777776
+        ],
+        "pdf": "target/coexistence/proof/additional-A3x5-P.pdf"
+      },
+      {
+        "layout": "A3x5-L",
+        "format": "A3x5",
+        "expected_mm": [
+          1486,
+          420
+        ],
+        "pdf_mm": [
+          1485.9987777777776,
+          419.9995833333333
+        ],
+        "pdf": "target/coexistence/proof/additional-A3x5-L.pdf"
+      },
+      {
+        "layout": "A3x6-P",
+        "format": "A3x6",
+        "expected_mm": [
+          420,
+          1783
+        ],
+        "pdf_mm": [
+          419.9995833333333,
+          1782.998861111111
+        ],
+        "pdf": "target/coexistence/proof/additional-A3x6-P.pdf"
+      },
+      {
+        "layout": "A3x6-L",
+        "format": "A3x6",
+        "expected_mm": [
+          1783,
+          420
+        ],
+        "pdf_mm": [
+          1782.998861111111,
+          419.9995833333333
+        ],
+        "pdf": "target/coexistence/proof/additional-A3x6-L.pdf"
+      },
+      {
+        "layout": "A3x7-P",
+        "format": "A3x7",
+        "expected_mm": [
+          420,
+          2080
+        ],
+        "pdf_mm": [
+          419.9995833333333,
+          2079.9989444444445
+        ],
+        "pdf": "target/coexistence/proof/additional-A3x7-P.pdf"
+      },
+      {
+        "layout": "A3x7-L",
+        "format": "A3x7",
+        "expected_mm": [
+          2080,
+          420
+        ],
+        "pdf_mm": [
+          2079.9989444444445,
+          419.9995833333333
+        ],
+        "pdf": "target/coexistence/proof/additional-A3x7-L.pdf"
+      },
+      {
+        "layout": "A4x3-P",
+        "format": "A4x3",
+        "expected_mm": [
+          297,
+          630
+        ],
+        "pdf_mm": [
+          297.0000833333333,
+          630.0011388888888
+        ],
+        "pdf": "target/coexistence/proof/additional-A4x3-P.pdf"
+      },
+      {
+        "layout": "A4x3-L",
+        "format": "A4x3",
+        "expected_mm": [
+          630,
+          297
+        ],
+        "pdf_mm": [
+          630.0011388888888,
+          297.0000833333333
+        ],
+        "pdf": "target/coexistence/proof/additional-A4x3-L.pdf"
+      },
+      {
+        "layout": "A4x4-P",
+        "format": "A4x4",
+        "expected_mm": [
+          297,
+          841
+        ],
+        "pdf_mm": [
+          297.0000833333333,
+          841.0010555555556
+        ],
+        "pdf": "target/coexistence/proof/additional-A4x4-P.pdf"
+      },
+      {
+        "layout": "A4x4-L",
+        "format": "A4x4",
+        "expected_mm": [
+          841,
+          297
+        ],
+        "pdf_mm": [
+          841.0010555555556,
+          297.0000833333333
+        ],
+        "pdf": "target/coexistence/proof/additional-A4x4-L.pdf"
+      },
+      {
+        "layout": "A4x5-P",
+        "format": "A4x5",
+        "expected_mm": [
+          297,
+          1051
+        ],
+        "pdf_mm": [
+          297.0000833333333,
+          1050.9990833333331
+        ],
+        "pdf": "target/coexistence/proof/additional-A4x5-P.pdf"
+      },
+      {
+        "layout": "A4x5-L",
+        "format": "A4x5",
+        "expected_mm": [
+          1051,
+          297
+        ],
+        "pdf_mm": [
+          1050.9990833333331,
+          297.0000833333333
+        ],
+        "pdf": "target/coexistence/proof/additional-A4x5-L.pdf"
+      },
+      {
+        "layout": "A4x6-P",
+        "format": "A4x6",
+        "expected_mm": [
+          297,
+          1261
+        ],
+        "pdf_mm": [
+          297.0000833333333,
+          1261.0006388888887
+        ],
+        "pdf": "target/coexistence/proof/additional-A4x6-P.pdf"
+      },
+      {
+        "layout": "A4x6-L",
+        "format": "A4x6",
+        "expected_mm": [
+          1261,
+          297
+        ],
+        "pdf_mm": [
+          1261.0006388888887,
+          297.0000833333333
+        ],
+        "pdf": "target/coexistence/proof/additional-A4x6-L.pdf"
+      },
+      {
+        "layout": "A4x7-P",
+        "format": "A4x7",
+        "expected_mm": [
+          297,
+          1471
+        ],
+        "pdf_mm": [
+          297.0000833333333,
+          1470.9986666666666
+        ],
+        "pdf": "target/coexistence/proof/additional-A4x7-P.pdf"
+      },
+      {
+        "layout": "A4x7-L",
+        "format": "A4x7",
+        "expected_mm": [
+          1471,
+          297
+        ],
+        "pdf_mm": [
+          1470.9986666666666,
+          297.0000833333333
+        ],
+        "pdf": "target/coexistence/proof/additional-A4x7-L.pdf"
+      },
+      {
+        "layout": "A4x8-P",
+        "format": "A4x8",
+        "expected_mm": [
+          297,
+          1682
+        ],
+        "pdf_mm": [
+          297.0000833333333,
+          1681.998583333333
+        ],
+        "pdf": "target/coexistence/proof/additional-A4x8-P.pdf"
+      },
+      {
+        "layout": "A4x8-L",
+        "format": "A4x8",
+        "expected_mm": [
+          1682,
+          297
+        ],
+        "pdf_mm": [
+          1681.998583333333,
+          297.0000833333333
+        ],
+        "pdf": "target/coexistence/proof/additional-A4x8-L.pdf"
+      },
+      {
+        "layout": "A4x9-P",
+        "format": "A4x9",
+        "expected_mm": [
+          297,
+          1892
+        ],
+        "pdf_mm": [
+          297.0000833333333,
+          1892.0001388888886
+        ],
+        "pdf": "target/coexistence/proof/additional-A4x9-P.pdf"
+      },
+      {
+        "layout": "A4x9-L",
+        "format": "A4x9",
+        "expected_mm": [
+          1892,
+          297
+        ],
+        "pdf_mm": [
+          1892.0001388888886,
+          297.0000833333333
+        ],
+        "pdf": "target/coexistence/proof/additional-A4x9-L.pdf"
+      }
+    ]
+  },
+  "gui": {
+    "port": 18081,
+    "created_by_button": {
+      "format": "A1x3",
+      "landscape": true
+    },
+    "edited_by_button": {
+      "format": "A0x3",
+      "landscape": true
+    },
+    "frame_handle": "1C0",
+    "user_line": "241",
+    "undo_redo": "Complete native paper entities and book metadata restored exactly",
+    "dxf_gui_cli_reopen": "Complete native paper entities and book metadata identical",
+    "exit_code": 0,
+    "screenshots_read": [
+      "target/coexistence/proof/additional-formats-create-options.png",
+      "target/coexistence/proof/additional-formats-create-configured.png",
+      "target/coexistence/proof/additional-formats-create-result.png",
+      "target/coexistence/proof/additional-formats-properties-options.png",
+      "target/coexistence/proof/additional-formats-properties-after-click.png",
+      "target/coexistence/proof/additional-formats-gui-complete.png"
+    ]
+  },
+  "limits": [
+    "Optional A5 and arbitrary non-tabulated sizes are not supported by this tool.",
+    "Physical printer and DWG were not exercised in this feature check.",
+    "This is not full ГОСТ 2.301 or ESKD conformance.",
+    "No 3D development or acceptance was performed."
+  ]
+}

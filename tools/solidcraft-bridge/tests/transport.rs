@@ -105,7 +105,7 @@ fn supervised_rpc_discovers_native_tokens_and_resolves_real_exact_geometry() {
     let mut output = BufReader::new(child.stdout.take().unwrap());
     let capabilities = rpc(&mut input, &mut output, 1, "v1.capabilities", json!({}));
     assert_eq!(capabilities["result"]["references"]["protocol"], "cadcraft-references/1");
-    assert_eq!(capabilities["result"]["section"]["protocol"], "cadcraft-section/2");
+    assert_eq!(capabilities["result"]["section"]["protocol"], "cadcraft-section/3");
     let loaded = rpc(&mut input, &mut output, 2, "v1.load", json!({"path": path}));
     assert!(loaded.get("error").is_none(), "{loaded}");
     let sha = &loaded["result"]["source"]["sha256"];
@@ -130,15 +130,18 @@ fn supervised_rpc_discovers_native_tokens_and_resolves_real_exact_geometry() {
         "plane":{"origin":[0,0,10],"normal":[0,0,1]},"kept_side":"positive","direction":[0,0,1],"up":[0,1,0],"symmetry_axis":[0,1]}),
     );
     assert!(section.get("error").is_none(), "{section}");
-    assert_eq!(section["result"]["protocol"], "cadcraft-section/2");
+    assert_eq!(section["result"]["protocol"], "cadcraft-section/3");
     let symmetry = &section["result"]["section"]["symmetry"];
     assert_eq!(symmetry.as_object().unwrap().len(), 4);
     assert_eq!(symmetry["axis"], json!([0., 1.]));
     assert_eq!(symmetry["symmetric"], true);
     assert!((1e-9..=1e-6).contains(&symmetry["tolerance_mm"].as_f64().unwrap()));
+    assert!(section["result"]["section"]["axis_span_mm"].is_array());
+    assert_eq!(section["result"]["section"]["outlines"], json!([]));
     assert_eq!(section["result"]["section"]["bodies"][0]["status"], "cut");
     let caps = section["result"]["section"]["caps"].as_array().unwrap();
     assert_eq!(caps.len(), 1);
+    assert_eq!(caps[0]["outline_omissions"], json!([]));
     let cap: solidcore_record::Region2 = serde_json::from_value(caps[0]["region"].clone()).unwrap();
     use solidcraft_geom::Loop2Geom;
     assert!((cap.outer.signed_area() - 25. * std::f64::consts::PI).abs() < 1e-5);
@@ -177,6 +180,30 @@ fn supervised_rpc_discovers_native_tokens_and_resolves_real_exact_geometry() {
         "plane":{"origin":[0,0,10],"normal":[0,0,1]},"kept_side":"positive","direction":[0,0,1],"up":[0,1,0],"symmetry_axis":[1,1]}),
     );
     assert_eq!(invalid_axis["error"]["code"], -32602);
+    let restore_no_holes = rpc(
+        &mut input,
+        &mut output,
+        12,
+        "v1.section",
+        json!({"source_sha256":sha,
+        "plane":{"origin":[0,0,10],"normal":[0,0,1]},"kept_side":"positive","direction":[0,0,1],"up":[0,1,0],
+        "restore_axial_cavities":true}),
+    );
+    assert!(restore_no_holes.get("error").is_none(), "{restore_no_holes}");
+    assert_eq!(restore_no_holes["result"]["section"]["outlines"], json!([]));
+    assert!(restore_no_holes["result"]["section"]["symmetry"].is_null());
+    assert!(restore_no_holes["result"]["section"]["axis_span_mm"].is_null());
+    assert_eq!(restore_no_holes["result"]["section"]["caps"], section["result"]["section"]["caps"]);
+    let invalid_restore = rpc(
+        &mut input,
+        &mut output,
+        13,
+        "v1.section",
+        json!({"source_sha256":sha,
+        "plane":{"origin":[0,0,10],"normal":[0,0,1]},"kept_side":"positive","direction":[0,0,1],"up":[0,1,0],
+        "restore_axial_cavities":"true"}),
+    );
+    assert_eq!(invalid_restore["error"]["code"], -32602);
     drop(input);
     assert!(child.wait().unwrap().success());
     std::fs::remove_file(path).unwrap();

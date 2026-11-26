@@ -14,7 +14,7 @@ fn setup() -> (Session, String) {
     let metadata = json!({"protocol":"cadcraft-model-worker/1","path":"/models/section.step",
         "source":{"sha256":"a".repeat(64),"bytes":512},"format":"step",
         "units":{"length":"mm","area":"mm2","volume":"mm3","angle":"radian","coordinate_system":"right_handed_z_up"},
-        "metadata":{},"bodies":[{"name":"Part"}],"tree":{},"warnings":[],"report":{}});
+        "metadata":{},"bodies":[{"name":"Part","topology":{"faces":6,"edges":12,"vertices":8,"shells":1}}],"tree":{},"warnings":[],"report":{}});
     let id = super::super::apply_loaded(&mut s, metadata, None).unwrap()["id"].as_str().unwrap().to_owned();
     (s, id)
 }
@@ -99,6 +99,7 @@ pub(in crate::extensions::models) fn fixture() -> Section {
             result_body: 0,
             face: 5,
             loops: vec![outer, bore],
+            outline_omissions: vec![],
             provenance: json!({"kind":"half_space_boolean_history","operands":["original_source_body","half_space_tool"],
                 "face_origins":[{"Face":{"operand":1,"face":0}}],"change":"Generated",
                 "excluded_original_coplanar_faces":[],"boundary_operation":"exact_planar_difference_from_original_coplanar_faces",
@@ -107,6 +108,8 @@ pub(in crate::extensions::models) fn fixture() -> Section {
                 "topology_identity":"section_result_local_only"}),
         }],
         symmetry: None,
+        axis_span: None,
+        outlines: vec![],
     }
 }
 fn add(s: &mut Session, id: &str) -> (Handle, Value) {
@@ -255,6 +258,7 @@ fn raw_quality_refuses_section_unless_explicitly_accepted() {
     let before = s.doc().unwrap().clone();
     let mut value = fixture();
     value.projection.quality.open_bodies = 1;
+    value.projection.quality.analytic_complete = false;
     assert!(apply(&mut s, &id, &"a".repeat(64), &parameters(&id), value.clone()).is_err());
     assert_eq!(s.doc().unwrap(), &before);
     let mut p = parameters(&id);
@@ -536,5 +540,138 @@ fn circular_caps_get_paper_sized_axes_by_default_without_changing_exact_boundari
         let reopened = cadcraft_io::read_dxf(cadcraft_io::write_dxf(s.doc().unwrap()).as_bytes()).unwrap();
         s.open_drawing(reopened, "automatic axes DXF", None);
         assert_eq!(s.execute("gost.model.inspect", &json!({"id":id})).unwrap(), saved);
+    }
+}
+
+fn axial_entry_fixture() -> Section {
+    use cadcraft_doc::model_section::{SectionOutline, SectionOutlineOmission};
+    let mut section = fixture();
+    section.caps[0].loops = vec![ring(&[Vec2::new(0., 0.), Vec2::new(8., 0.), Vec2::new(8., 20.), Vec2::new(0., 20.)])];
+    let mut right = section.caps[0].clone();
+    right.loops = vec![ring(&[Vec2::new(12., 0.), Vec2::new(20., 0.), Vec2::new(20., 20.), Vec2::new(12., 20.)])];
+    section.caps.push(right);
+    for cap in &mut section.caps {
+        cap.outline_omissions = vec![
+            SectionOutlineOmission { loop_index: 0, start: 0, end: 1, outline: 0 },
+            SectionOutlineOmission { loop_index: 0, start: 2, end: 3, outline: 1 },
+        ];
+    }
+    for (source_face, a, b) in [(0, Vec2::new(0., 0.), Vec2::new(20., 0.)), (1, Vec2::new(20., 20.), Vec2::new(0., 20.))] {
+        section.outlines.push(SectionOutline {
+            source_body: 0,
+            source_placement: 0,
+            result_body: 0,
+            source_face,
+            component: 0,
+            closed: false,
+            edges: vec![HatchEdge::Segment(Segment::Line(cadcraft_geom::Line { a, b }))],
+            provenance: json!({"kind":"native_axial_cavity_entry_restore","entry_faces":[4],
+                "selected_entry_loops":1,"retained_inner_loops":0,"planar_read_tolerance_mm":1e-7,
+                "curve_contract":"upstream_exact_native_planar_read_with_reported_recognition_tolerance_not_symbolic_certificate"}),
+        });
+    }
+    section
+}
+
+#[test]
+fn full_axial_entry_contours_keep_void_material_and_do_not_duplicate_partial_borders() {
+    let (mut s, id) = setup();
+    let mut p = parameters(&id);
+    p["presentation"] = json!("detached");
+    let section = axial_entry_fixture();
+    let material: Vec<_> = section.caps.iter().map(|cap| cap.loops.clone()).collect();
+    let out = apply(&mut s, &id, &"a".repeat(64), &p, section).unwrap();
+    let h = Handle::parse_hex(out["handle"].as_str().unwrap()).unwrap();
+    let block = s.doc().unwrap().block(&insert(&s, h).block).unwrap();
+    let hatches: Vec<_> = block.entities.iter().filter_map(|e| if let EntityKind::Hatch(h) = &e.kind { Some(h) } else { None }).collect();
+    assert_eq!(hatches.iter().map(|h| &h.loops).collect::<Vec<_>>(), material.iter().collect::<Vec<_>>());
+    let area: f64 = hatches.iter().flat_map(|h| &h.loops).map(|ring| ring.area_and_perimeter().0).sum();
+    assert_eq!(area, 320., "the axial entry convention must not fill the 80 mm² void");
+    let lines: Vec<_> = block.entities.iter().filter_map(|e| if let EntityKind::Line(line) = &e.kind { Some(line) } else { None }).collect();
+    let expected = [
+        (Vec2::new(0., 0.), Vec2::new(20., 0.)),
+        (Vec2::new(20., 20.), Vec2::new(0., 20.)),
+        (Vec2::new(0., 20.), Vec2::new(0., 0.)),
+        (Vec2::new(8., 0.), Vec2::new(8., 20.)),
+        (Vec2::new(12., 20.), Vec2::new(12., 0.)),
+        (Vec2::new(20., 0.), Vec2::new(20., 20.)),
+    ];
+    assert_eq!(lines.len(), expected.len(), "partial borders must not duplicate the full native contours");
+    for (a, b) in expected {
+        assert!(lines.iter().any(|line| (line.a.xy() == a && line.b.xy() == b) || (line.a.xy() == b && line.b.xy() == a)));
+    }
+    assert_eq!(out["section"]["visible_geometry"], "material_regions_with_native_axial_cavity_contours");
+    let original: Vec<_> = block.entities.iter().map(|e| e.kind.clone()).collect();
+    let reopened = cadcraft_io::read_dxf(cadcraft_io::write_dxf(s.doc().unwrap()).as_bytes()).unwrap();
+    s.open_drawing(reopened, "axial entry DXF roundtrip", None);
+    let kinds: Vec<_> = s.doc().unwrap().block(&insert(&s, h).block).unwrap().entities.iter().map(|e| e.kind.clone()).collect();
+    // DXF inverse trigonometry may round pattern offsets, but never section geometry.
+    for (actual, expected) in kinds.iter().zip(&original) {
+        match (actual, expected) {
+            (EntityKind::Hatch(a), EntityKind::Hatch(b)) => assert_eq!(a.loops, b.loops),
+            _ => assert_eq!(actual, expected),
+        }
+    }
+    assert_eq!(kinds.len(), original.len());
+}
+
+#[test]
+fn forged_axial_contour_graph_or_source_face_cannot_partially_modify_the_document() {
+    let (mut s, id) = setup();
+    let mut p = parameters(&id);
+    p["presentation"] = json!("detached");
+    let before = s.doc().unwrap().clone();
+    for variant in 0..3 {
+        let mut section = axial_entry_fixture();
+        match variant {
+            0 => section.caps[1].outline_omissions.clear(),
+            1 => section.outlines[0].source_face = 6,
+            _ => section.caps[0].outline_omissions[0].end = 5,
+        }
+        assert!(apply(&mut s, &id, &"a".repeat(64), &p, section).is_err());
+        assert_eq!(s.doc().unwrap(), &before);
+    }
+    p["restore_axial_cavities"] = json!(false);
+    assert!(prepare_request(&s, &p).is_err(), "detached GOST sections cannot opt out of axial entry contours");
+    assert_eq!(s.doc().unwrap(), &before);
+}
+
+#[test]
+fn native_cap_only_section_does_not_draw_or_claim_the_quality_of_unrelated_retained_hlr() {
+    let (mut s, id) = setup();
+    let mut p = parameters(&id);
+    p["presentation"] = json!("detached");
+    let mut section = fixture();
+    section.projection.quality.analytic_complete = false;
+    section.projection.quality.sampled_pieces = 1;
+    section.projection.entities[0].accuracy = Accuracy::Sampled { max_sample_deviation_mm: 0.01 };
+    section.projection.lines[0].pieces[0].accuracy = Accuracy::Sampled { max_sample_deviation_mm: 0.01 };
+    // An undrawn sampled HLR curve must never enter the native section block.
+    section.projection.entities[0].kind = EntityKind::Line(Line { a: Vec3::new(1000., 1000., 0.), b: Vec3::new(2000., 1000., 0.) });
+    let material = section.caps[0].loops.clone();
+    let out = apply(&mut s, &id, &"a".repeat(64), &p, section).unwrap();
+    let h = Handle::parse_hex(out["handle"].as_str().unwrap()).unwrap();
+    assert_eq!(hatch(&s, h).loops, material);
+    let block = s.doc().unwrap().block(&insert(&s, h).block).unwrap();
+    assert!(block.entities.iter().all(|entity| !matches!(&entity.kind,EntityKind::Line(line) if line.a.x>100.||line.b.x>100.)));
+    assert_eq!(out["quality"]["sampled_pieces"], 1);
+    assert_eq!(out["quality"]["analytic_complete"], false);
+    assert_eq!(out["section"]["retained_projection_drawn"], false);
+
+    let before = s.doc().unwrap().clone();
+    let mut sampled = fixture();
+    sampled.projection.quality.analytic_complete = false;
+    sampled.projection.quality.sampled_pieces = 1;
+    p["presentation"] = json!("cutaway");
+    assert!(apply(&mut s, &id, &"a".repeat(64), &p, sampled).is_err(), "cutaway still draws retained HLR and must refuse sampled output");
+    assert_eq!(s.doc().unwrap(), &before);
+    for (import, open) in [(1, 0), (0, 1)] {
+        let mut invalid = fixture();
+        invalid.projection.quality.analytic_complete = false;
+        invalid.projection.quality.import_issues = import;
+        invalid.projection.quality.open_bodies = open;
+        p["presentation"] = json!("detached");
+        assert!(apply(&mut s, &id, &"a".repeat(64), &p, invalid).is_err(), "source integrity is required even when HLR is not drawn");
+        assert_eq!(s.doc().unwrap(), &before);
     }
 }

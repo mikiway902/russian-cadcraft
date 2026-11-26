@@ -319,6 +319,16 @@ pub(super) fn curve_bounds(kind: &EntityKind) -> Result<Bounds2> {
     }
     checked_bounds(bounds)
 }
+pub(super) fn hatch_edge_bounds(edge: &cadcraft_doc::HatchEdge) -> Result<Bounds2> {
+    if !edge.is_valid() {
+        return Err(err("invalid native section curve bounds"));
+    }
+    checked_bounds(match edge {
+        cadcraft_doc::HatchEdge::Segment(segment) => segment.bounds(),
+        cadcraft_doc::HatchEdge::Ellipse { ellipse, .. } => ellipse.bounds(),
+        cadcraft_doc::HatchEdge::Spline(spline) => spline_bounds(spline)?,
+    })
+}
 pub(super) fn view_bounds(d: &Drawing, i: &Insert) -> Result<Bounds2> {
     let block = d.block(&i.block).ok_or_else(|| err("missing projection block"))?;
     if block.entities.len() > MAX_ENTITIES {

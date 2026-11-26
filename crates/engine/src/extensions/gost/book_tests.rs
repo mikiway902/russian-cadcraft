@@ -94,6 +94,17 @@ fn manual_sheet_is_independent_and_invalid_common_updates_are_atomic() {
     assert_eq!(value(s.doc().unwrap(), "GOST1", "DESIGNATION"), "ОБЩ.001");
     assert_eq!(value(s.doc().unwrap(), "GOST1", "SHEETS"), "1");
     assert_eq!(value(s.doc().unwrap(), "Независимый", "SHEET"), "7");
+    s.execute("gost.sheet.set", &json!({"layout":"Независимый","format":"а4 × 4","landscape":true})).unwrap();
+    let independent = frame(s.doc().unwrap(), "Независимый").0;
+    let record: Record = data::load(&independent.common, KIND).unwrap().unwrap();
+    assert!(!record.automatic);
+    assert_eq!(record.fields.get("FORMAT").unwrap(), "A4x4");
+    assert_eq!(value(s.doc().unwrap(), "Независимый", "FORMAT"), "A4x4");
+    assert_eq!(value(s.doc().unwrap(), "Независимый", "SHEET"), "7");
+    assert_eq!(value(s.doc().unwrap(), "Независимый", "DESIGNATION"), "ДРУГ.001");
+    assert_eq!(value(s.doc().unwrap(), "GOST1", "SHEETS"), "1");
+    assert_eq!(value(s.doc().unwrap(), "GOST1", "DESIGNATION"), "ОБЩ.001");
+    assert!(frame_fits(s.doc().unwrap(), independent.handle, true, "A4x4"));
     let before = s.doc().unwrap().clone();
     for p in [json!({"fields":{"BOGUS":"x"}}), json!({"fields":{"TITLE":"Я".repeat(255)}}), json!({"fields":{"DESIGNATION":false}})] {
         assert!(s.execute("gost.document", &p).is_err());

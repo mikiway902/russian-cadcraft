@@ -50,6 +50,8 @@ fn completed_section_status_uses_the_shown_language_before_render_scope() {
             bodies: vec![BodyDisposition { source_body: 0, source_placement: 0, result_body: None, status: BodyStatus::Removed, topology: None }],
             caps: Vec::new(),
             symmetry: None,
+            axis_span: None,
+            outlines: Vec::new(),
         };
         let state = app.session.state().unwrap();
         let (uid, revision) = (state.uid, state.revision);

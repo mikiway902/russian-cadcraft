@@ -3,6 +3,7 @@
 pub(super) mod annotations;
 pub(super) mod axes;
 pub(super) mod book;
+mod formats;
 mod marks;
 mod navigation;
 mod profile;
@@ -28,6 +29,7 @@ pub(super) fn specs() -> Vec<CommandSpec> {
     profile::specs()
         .into_iter()
         .chain(standards::specs())
+        .chain(formats::specs())
         .chain(sheet::specs())
         .chain(book::specs())
         .chain(annotations::specs())

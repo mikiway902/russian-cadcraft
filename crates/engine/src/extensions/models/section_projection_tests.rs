@@ -48,6 +48,12 @@ fn parameters(id: &str, source: Handle, presentation: &str) -> Value {
         "source_view":source.hex(),"layout":"GOST1","at":[160,100],"scale":2})
 }
 
+fn square_span(axis: [f64; 2], center: Vec2) -> [f64; 2] {
+    let along = center.x * axis[0] + center.y * axis[1];
+    let radius = 10. * (axis[0].abs() + axis[1].abs());
+    [along - radius, along + radius]
+}
+
 fn add(s: &mut Session, id: &str, p: &Value) -> (Handle, Value) {
     let mut section = sections::tests::fixture();
     section.plane.origin = [0., 6., 0.];
@@ -59,6 +65,7 @@ fn add(s: &mut Session, id: &str, p: &Value) -> (Handle, Value) {
         symmetric: true,
         tolerance_mm: 1e-9,
     });
+    section.axis_span = request.symmetry_axis.map(|axis| square_span(axis, Vec2::new(10., 10.)));
     let out = sections::apply(s, id, &"a".repeat(64), p, section).unwrap();
     (handle(out["handle"].as_str().unwrap()).unwrap(), out)
 }
@@ -230,6 +237,7 @@ fn off_center_imposed_cap_preserves_world_trace_coordinates_at_actual_scale_and_
                 symmetric: true,
                 tolerance_mm: 1e-9,
             });
+            section.axis_span = section.symmetry.as_ref().map(|proof| square_span(proof.axis, Vec2::new(40., 10.)));
             let out = sections::apply(&mut s, &id, &"a".repeat(64), &p, section).unwrap();
             let target = handle(out["handle"].as_str().unwrap()).unwrap();
             let at = insert(&s, target).insert.xy();
@@ -493,6 +501,7 @@ fn asymmetric_bore_keeps_lettered_notation_instead_of_using_outer_bbox_symmetry(
     };
     arc.center.y += 2.;
     section.symmetry = Some(cadcraft_doc::model_section::SectionSymmetry { axis, center: [10., 10.], symmetric: false, tolerance_mm: 1e-9 });
+    section.axis_span = Some(square_span(axis, Vec2::new(10., 10.)));
     let out = sections::apply(&mut s, &id, &"a".repeat(64), &p, section).unwrap();
     let target = handle(out["handle"].as_str().unwrap()).unwrap();
     let link = relation(&s, target);
@@ -605,6 +614,9 @@ fn oblique_small_circular_section_keeps_thin_cross_without_duplicate_main_axis()
         symmetric: true,
         tolerance_mm: 1e-9,
     });
+    let axis = request.symmetry_axis.unwrap();
+    let center_along = 10. * (axis[0] + axis[1]);
+    section.axis_span = Some([center_along - 9., center_along + 9.]);
     let out = sections::apply(&mut s, &id, &"a".repeat(64), &p, section).unwrap();
     let target = handle(out["handle"].as_str().unwrap()).unwrap();
     let block = s.doc().unwrap().block(&insert(&s, target).block).unwrap();

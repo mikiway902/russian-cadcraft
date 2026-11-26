@@ -856,6 +856,88 @@ fn inspect(s: &mut Session, p: &Value) -> Result<Value> {
     bound_drawing(s.doc()?)?;
     inspect_value(s.doc()?, handle(p, "handle")?)
 }
+
+fn export(s: &mut Session, p: &Value) -> Result<Value> {
+    keys(p, &["handle", "path"])?;
+    let path = p
+        .get("path")
+        .and_then(Value::as_str)
+        .filter(|v| !v.trim().is_empty() && v.len() <= 4096 && !v.contains('\0'))
+        .ok_or_else(|| err("nonempty output path required"))?;
+    let extension = std::path::Path::new(path).extension().and_then(|v| v.to_str()).unwrap_or("");
+    let xlsx = extension.eq_ignore_ascii_case("xlsx");
+    if !xlsx && !extension.eq_ignore_ascii_case("csv") {
+        return Err(err("output path must end in .csv or .xlsx"));
+    }
+    let d = s.doc()?;
+    bound_drawing(d)?;
+    let h = handle(p, "handle")?;
+    let record = load_record(d, h)?;
+    let (rows, findings) = rows(d, &record)?;
+    let (bytes, mime) = if xlsx {
+        let mut workbook = rust_xlsxwriter::Workbook::new();
+        let worksheet = workbook.add_worksheet();
+        let mut index = 0;
+        export_cells(&rows, |cells| {
+            for (column, cell) in cells.iter().enumerate() {
+                // Always literal strings: source text must never become a spreadsheet formula.
+                worksheet.write_string(index, column as u16, *cell).map_err(|e| err(e.to_string()))?;
+            }
+            index += 1;
+            Ok(())
+        })?;
+        (workbook.save_to_buffer().map_err(|e| err(e.to_string()))?, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+    } else {
+        let mut csv = String::from("\u{feff}");
+        export_cells(&rows, |cells| {
+            for (index, cell) in cells.iter().enumerate() {
+                if index != 0 {
+                    csv.push(';');
+                }
+                csv.push('"');
+                for c in cell.chars() {
+                    if c == '"' {
+                        csv.push('"');
+                    }
+                    csv.push(c);
+                }
+                csv.push('"');
+            }
+            csv.push_str("\r\n");
+            Ok(())
+        })?;
+        (csv.into_bytes(), "text/csv;charset=utf-8")
+    };
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let _ = mime;
+        crate::atomic_write::write_atomic(std::path::Path::new(path), &bytes).map_err(|e| err(format!("{path}: {e}")))?;
+    }
+    #[cfg(target_arch = "wasm32")]
+    crate::cmd::file::deliver().ok_or_else(|| err("file delivery unavailable"))?(path, mime, &bytes).map_err(err)?;
+    Ok(json!({"path":path,"bytes":bytes.len(),"rows":rows.len(),"findings":findings}))
+}
+
+fn export_cells(rows: &[Row], mut push: impl FnMut(&[&str]) -> Result<()>) -> Result<()> {
+    push(&["Раздел", "Формат", "Зона", "Поз.", "Обозначение", "Наименование", "Кол.", "Единицы", "Материал", "Примечание"])?;
+    for row in rows {
+        let position = row.position.map(|v| v.to_string()).unwrap_or_default();
+        let amount = row.quantity.as_str().map(str::to_owned).unwrap_or_else(|| row.quantity.to_string().replace('.', ","));
+        push(&[
+            &row.fields.section,
+            &row.fields.format,
+            &row.fields.zone,
+            &position,
+            &row.fields.designation,
+            &row.fields.name,
+            &amount,
+            &row.unit,
+            &row.fields.material,
+            &row.note,
+        ])?;
+    }
+    Ok(())
+}
 fn point(p: &Value, key: &str) -> Result<Vec2> {
     let a = p.get(key).and_then(Value::as_array).filter(|a| a.len() == 2).ok_or_else(|| err(format!("{key}: [x,y] required")))?;
     let number = |n: usize| {

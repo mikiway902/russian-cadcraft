@@ -1,6 +1,10 @@
 //! Managed drawing books. Metadata rides on each native frame so deleting the first sheet
 //! cannot discard common or temporarily hidden first-form fields.
-use super::{data, sheet};
+use super::{
+    data,
+    formats::{dimensions, named},
+    sheet,
+};
 use crate::{
     Result, Session,
     cmd::{CommandSpec, bad},
@@ -49,7 +53,7 @@ pub(super) fn specs() -> Vec<CommandSpec> {
             .params("{fields?: {TAG: string}}; get/set common drawing-book properties, synchronizing managed title blocks"),
         CommandSpec::new("gost.sheet.set", "GOST Sheet Properties", set_sheet)
             .menu(&["Format", "GOST", "GOST Sheet Properties"])
-            .params("{layout?: current paper tab, format?: A4|A3|A2|A1|A0, landscape?: bool, fields?: {TAG:string}, automatic?: bool}; preserve user geometry and hidden fields"),
+            .params("{layout?: current paper tab, format?: tabulated GOST format (see gost.sheet.formats), landscape?: bool, fields?: {TAG:string}, automatic?: bool}; preserve user geometry and hidden fields"),
         CommandSpec::new("gost.book.sync", "Synchronize GOST Sheets", synchronize_command)
             .menu(&["Format", "GOST", "Synchronize GOST Sheets"])
             .params("{}; synchronize numbering, total, first/continuation forms and common fields"),
@@ -124,11 +128,9 @@ fn frames(d: &Drawing) -> Result<Vec<Frame>> {
             }
             let stored: Option<Record> = data::load(&e.common, KIND)?;
             let record = stored.clone().unwrap_or_else(|| Record { automatic: true, fields: actual.clone() });
-            let format = [("A4", 210.0, 297.0), ("A3", 297.0, 420.0), ("A2", 420.0, 594.0), ("A1", 594.0, 841.0), ("A0", 841.0, 1189.0)]
-                .into_iter()
-                .find(|(_, w, h)| (l.page.width_mm - w).abs() < 1e-6 && (l.page.height_mm - h).abs() < 1e-6)
-                .map(|(name, _, _)| name.to_string())
-                .ok_or_else(|| bad("gost.book.sync", "managed sheets require a basic A4–A0 paper format"))?;
+            let format = dimensions(l.page.width_mm, l.page.height_mm)
+                .map(|(name, _, _)| (*name).to_owned())
+                .ok_or_else(|| bad("gost.book.sync", "managed sheets require a tabulated GOST paper format; see gost.sheet.formats"))?;
             if format == "A4" && l.page.landscape {
                 return Err(bad("gost.book.sync", "A4 must be portrait"));
             }
@@ -166,12 +168,7 @@ fn frame_fits(d: &Drawing, handle: Handle, landscape: bool, format: &str) -> boo
     let Some(e) = d.entity(handle) else { return false };
     let EntityKind::Insert(i) = &e.kind else { return false };
     let Some(block) = d.block(&i.block) else { return false };
-    let Some((_, w, h)) = [("A4", 210.0, 297.0), ("A3", 297.0, 420.0), ("A2", 420.0, 594.0), ("A1", 594.0, 841.0), ("A0", 841.0, 1189.0)]
-        .into_iter()
-        .find(|(name, _, _)| *name == format)
-    else {
-        return false;
-    };
+    let Some(&(_, w, h)) = named(format) else { return false };
     let (w, h) = if landscape { (h, w) } else { (w, h) };
     let corners = [(20.0, 5.0), (w - 5.0, 5.0), (w - 5.0, h - 5.0), (20.0, h - 5.0)];
     let near = |p: cadcraft_geom::Vec3, q: (f64, f64)| (p.x - q.0).abs() < 1e-6 && (p.y - q.1).abs() < 1e-6;
@@ -353,10 +350,13 @@ fn set_sheet(s: &mut Session, p: &Value) -> Result<Value> {
             return Err(bad("gost.sheet.set", format!("unknown field {tag}")));
         }
     }
-    let format = match p.get("format") {
-        Some(v) => v.as_str().ok_or_else(|| bad("gost.sheet.set", "format must be a string"))?.to_ascii_uppercase(),
-        None => frame.format.clone(),
+    let requested_format = match p.get("format") {
+        Some(v) => v.as_str().ok_or_else(|| bad("gost.sheet.set", "format must be a string"))?,
+        None => &frame.format,
     };
+    let format = named(requested_format)
+        .map(|(name, _, _)| (*name).to_owned())
+        .ok_or_else(|| bad("gost.sheet.set", "format must be a tabulated GOST format; see gost.sheet.formats"))?;
     let landscape = match p.get("landscape") {
         Some(v) => v.as_bool().ok_or_else(|| bad("gost.sheet.set", "landscape must be boolean"))?,
         None => frame.landscape,
