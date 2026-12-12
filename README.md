@@ -1,41 +1,37 @@
 # CADCraftGOST
 
-Открытый форк [CADCraft](https://github.com/storytold/cadcraft) для машиностроительных
-чертежей и документации по ЕСКД. Независимый проект; не продукт ArtCraft или АСКОН.
-Исходный CADCraft создан ArtCraft Team и сообществом; авторские уведомления сохранены.
+Открытая САПР на Rust для подготовки машиностроительных чертежей по ЕСКД. Проект развивает [CADCraft](https://github.com/storytold/cadcraft), созданный ArtCraft Team и сообществом. Это независимый форк, с которым можно работать отдельно от исходного приложения.
 
-<p align="center">
-  <img src="assets/app-icon/hicolor/256x256/apps/io.github.mikiway902.cadcraftgost.png" width="128" height="128" alt="CADCraftGOST: инженерный лист, проекция фланца и основная надпись">
-</p>
+**[Руководство по ГОСТ](docs/gost.md)** · [Быстрый старт](#quick-start) · [Пример листа A4](examples/gost-a4.scr) · [Сборки](https://github.com/mikiway902/russian-cadcraft/releases)
 
-- [Полный план разработки](ROADMAP.md), [проверки и открытые ограничения](PROGRESS.md).
-- [Руководство ГОСТ и нормативные источники](docs/gost.md).
-- [Архитектура](ARCHITECTURE.md), [исследование интеграции SolidCraft](docs/solidcraft-reuse.md).
-- [Подходящие функции КОМПАС-3D и критерии их реализации](docs/kompas-comparison.md).
-- [Исходный код и поддержка](https://github.com/mikiway902/russian-cadcraft).
-- [Сборки и выпуски форка](https://github.com/mikiway902/russian-cadcraft/releases).
+[![Чертёж кронштейна в интерфейсе CADCraft. Вид с размерами, осевые линии, разрез и основная надпись](docs/images/ui-bracket.png)](docs/images/ui-bracket.png)
 
-Проект в разработке. Наличие рамки, ГОСТ-шрифта или чистого автоматического отчёта
-не удостоверяет полное соответствие ЕСКД. Полная ассоциативная интеграция с SolidCraft
-и весь новый roadmap ещё не приняты; старый семиэтапный план их не подтверждает.
+*Чертёж кронштейна в базовом CADCraft. Особенности оформления в российской версии описаны в [руководстве по ЕСКД](docs/gost.md).*
 
-Далее описаны возможности унаследованного 2D-приложения и действующие инструменты
-форка. Cargo-пакеты и build targets (`cadcraft`, `cadcraft-cli`) — внутренние имена
-workspace. Установленные программы: `cadcraftgost` и `cadcraftgost-cli`; они не
-заменяют программы оригинального CADCraft.
+## Что уже работает в форке
+
+| Задача | Возможности |
+|---|---|
+| Оформить комплект листов | Выбор формата, рамки, основные надписи и общие реквизиты. Нумерация первого и последующих листов |
+| Подготовить рабочий чертёж | Размеры, оси, штриховка, обозначения шероховатости и сварки, технические требования |
+| Связать чертёж с моделью | Построение видов и сечений для поддерживаемой геометрии. Для проверенных симметричных сечений автоматически выбирается ось симметрии |
+| Проверить лист | Команда `gost.check` формирует список замечаний. Из него можно перейти к объекту на листе |
+
+## Ближайшие задачи
+
+В [журнале проверок](PROGRESS.md) зафиксирован случай, когда сечение вала с поперечным отверстием даёт несколько раздельных областей. Обработку такой геометрии ещё предстоит завершить. Дальше по [плану](ROADMAP.md) — перестроение видов при изменении исходной модели, проверка проекций и испытания установочных пакетов на разных ОС.
+
+Успешная автоматическая проверка листа охватывает только реализованные правила. Полное соответствие ЕСКД и работа со всеми типами моделей SolidCraft требуют отдельной проверки.
+
+[Архитектура](ARCHITECTURE.md) · [Интеграция с SolidCraft](docs/solidcraft-reuse.md) · [Сравнение возможностей](docs/kompas-comparison.md) · [Исходный код форка](https://github.com/mikiway902/russian-cadcraft)
 
 ## Screenshots
 
-<table>
-  <tr>
-    <td width="50%"><img src="docs/images/ui-layout.png" alt="A paper-space layout in CADCraft: a white sheet with a dashed printable area and a viewport showing the apartment plan at scale, the status bar showing the A1 Plan layout tab and a PAPER toggle"></td>
-    <td width="50%"><img src="docs/images/ui-bracket.png" alt="CADCraft with a mounting bracket part drawing: front view with bolt holes, centre lines and dimensions, a hatched section view, notes and a title block"></td>
-  </tr>
-  <tr>
-    <td><sub><b>Layouts</b>: paper space with viewports, page setups and PLOT to PDF. Double-click a viewport to work in model space through it.</sub></td>
-    <td><sub><b>Mounting bracket</b>: a two-view part drawing with centre lines, hidden lines, an ANSI31 section hatch and a title block.</sub></td>
-  </tr>
-</table>
+[![Работа с листом и видовым экраном в CADCraft](docs/images/ui-layout.png)](docs/images/ui-layout.png)
+
+*Видовой экран в пространстве листа. Двойной щелчок внутри него переводит фокус в пространство модели.*
+
+Далее приведены возможности базового CADCraft и инструкции для разработчиков. Имена пакетов Cargo — `cadcraft` и `cadcraft-cli`. Установленные приложения форка называются `cadcraftgost` и `cadcraftgost-cli`. Проект независим от ArtCraft и АСКОН. Авторские уведомления приведены в [разделе лицензий](#license-and-credits).
 
 ## Why CADCraft
 
