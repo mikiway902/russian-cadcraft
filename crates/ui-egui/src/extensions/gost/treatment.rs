@@ -81,17 +81,15 @@ fn editor_state(app: &mut CadApp, ctx: &egui::Context) -> Option<(State, Editor<
     let cached = temp::<Editor<State>>(ctx, EDITOR).filter(|e| e.baseline().uid == uid && !e.reopened(pass));
     let mut st = temp::<State>(ctx, STATE).filter(|s| s.uid == uid && cached.is_some()).unwrap_or_else(|| {
         let mut st = initial(app, uid);
-        if !selection.is_empty() && let Ok(value) = inspect(app, &selection) {
+        if !selection.is_empty()
+            && let Ok(value) = inspect(app, &selection)
+        {
             loaded(&mut st, value);
         }
         st
     });
     let mut editor = cached.unwrap_or_else(|| Editor::new(pass, revision, selection.clone(), &st));
-    let candidate = if editor.selection != selection && !selection.is_empty() {
-        inspect(app, &selection).ok()
-    } else {
-        None
-    };
+    let candidate = if editor.selection != selection && !selection.is_empty() { inspect(app, &selection).ok() } else { None };
     let space_changed = st.space != space;
     let owner_changed = space_changed || candidate.as_ref().is_some_and(|value| value.handle != st.handle);
     editor.selection = selection;

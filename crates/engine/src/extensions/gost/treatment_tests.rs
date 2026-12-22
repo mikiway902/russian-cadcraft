@@ -106,26 +106,27 @@ fn invalid_requests_are_atomic_without_an_outer_transaction() {
 #[test]
 fn edits_keep_stable_handles_affine_arrays_foreign_data_and_copied_insert_isolation() {
     let mut s = session();
-    let manual = s.doc_mut().unwrap().add(&Space::Model, Common::default(), EntityKind::Line(Line {
-        a: Vec3::ZERO,
-        b: Vec3::new(100.0, 0.0, 0.0),
-    })).unwrap();
+    let manual =
+        s.doc_mut().unwrap().add(&Space::Model, Common::default(), EntityKind::Line(Line { a: Vec3::ZERO, b: Vec3::new(100.0, 0.0, 0.0) })).unwrap();
     let manual_before = s.doc().unwrap().entity(manual).unwrap().clone();
     let r = create(&mut s);
     let h = handle(&r);
     let foreign = RawTag { code: 1000, value: "shop-treatment-note".into() };
-    s.doc_mut().unwrap().modify_entity(h, |e| {
-        e.common.xdata.push(RawTag { code: 1001, value: "SHOP".into() });
-        e.common.xdata.push(foreign.clone());
-        let EntityKind::Insert(i) = &mut e.kind else { panic!("treatment insert required") };
-        i.insert = Vec3::new(50.0, 60.0, 2.0);
-        i.rotation = 0.7;
-        i.scale = Vec3::new(-2.0, 3.0, 1.0);
-        i.rows = 2;
-        i.cols = 3;
-        i.row_spacing = 20.0;
-        i.col_spacing = 30.0;
-    }).unwrap();
+    s.doc_mut()
+        .unwrap()
+        .modify_entity(h, |e| {
+            e.common.xdata.push(RawTag { code: 1001, value: "SHOP".into() });
+            e.common.xdata.push(foreign.clone());
+            let EntityKind::Insert(i) = &mut e.kind else { panic!("treatment insert required") };
+            i.insert = Vec3::new(50.0, 60.0, 2.0);
+            i.rotation = 0.7;
+            i.scale = Vec3::new(-2.0, 3.0, 1.0);
+            i.rows = 2;
+            i.cols = 3;
+            i.row_spacing = 20.0;
+            i.col_spacing = 30.0;
+        })
+        .unwrap();
     let original = s.doc().unwrap().entity(h).unwrap().clone();
     let copy = s.doc_mut().unwrap().add(&Space::Model, original.common.clone(), original.kind.clone()).unwrap();
     let copy_before = s.doc().unwrap().entity(copy).unwrap().clone();
@@ -166,8 +167,8 @@ fn native_shelf_arrow_and_text_persist_in_dxf_and_remain_editable() {
     assert_eq!(reopened.doc().unwrap(), &before, "inspect must not mutate");
     assert_eq!(info["parameters"], p);
     assert_eq!(info["geometryCount"], 4);
-    assert_eq!(info["transform"]["at"], json!([12.0,24.0,0.0]));
-    assert_eq!(info["transform"]["scale"], json!([0.5,0.5,0.5]));
+    assert_eq!(info["transform"]["at"], json!([12.0, 24.0, 0.0]));
+    assert_eq!(info["transform"]["scale"], json!([0.5, 0.5, 0.5]));
     assert!((info["transform"]["rotation"].as_f64().unwrap() - 27.0).abs() < 1e-9);
     let b = block(&reopened, h);
     assert_eq!(b.entities.iter().filter(|e| matches!(e.kind, EntityKind::Line(_))).count(), 2);
@@ -192,11 +193,11 @@ fn shelf_junction_transform_and_paper_default_ignore_model_annotation_scale() {
     let mut s = session();
     s.doc_mut().unwrap().dim_styles.iter_mut().find(|d| d.name == "GOST").unwrap().scale = 25.0;
     let model = create(&mut s);
-    assert_eq!(model["transform"]["scale"], json!([1.0,1.0,1.0]));
+    assert_eq!(model["transform"]["scale"], json!([1.0, 1.0, 1.0]));
     let paper_name = s.doc().unwrap().layouts.first().unwrap().name.clone();
     s.state_mut().unwrap().space = Space::Paper(paper_name.clone());
     let paper = run(&mut s, &json!({"action":"create","at":[50,70],"parameters":parameters()})).unwrap();
-    assert_eq!(paper["transform"]["scale"], json!([1.0,1.0,1.0]));
+    assert_eq!(paper["transform"]["scale"], json!([1.0, 1.0, 1.0]));
     assert_eq!(s.doc().unwrap().space_of(handle(&paper)), Some(Space::Paper(paper_name)));
     assert_eq!(kinds(&block(&s, handle(&model))), kinds(&block(&s, handle(&paper))));
     let r = run(&mut s, &json!({"action":"create","at":[50,70],"rotation":90,"scale":2,"parameters":parameters()})).unwrap();

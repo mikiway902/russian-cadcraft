@@ -982,7 +982,8 @@ fn report_application_links(s: &mut Session, r: &mut Value, path: &str) {
         return;
     }
     let present = s.doc().is_ok_and(|d| {
-        d.model.iter()
+        d.model
+            .iter()
             .chain(d.layouts.iter().flat_map(|layout| layout.entities.iter()))
             .chain(d.blocks.values().flat_map(|block| block.entities.iter()))
             .any(|entity| entity.common.xdata.iter().any(|tag| tag.code == 1001 && tag.value.eq_ignore_ascii_case("CADCRAFTGOST")))
@@ -1014,7 +1015,10 @@ fn save_reporting(s: &mut Session, p: &Value, run: fn(&mut Session, &Value) -> R
         report_fonts(s, &mut r);
         report_application_links(s, &mut r, &path);
     }
-    if r.get("path").and_then(Value::as_str).and_then(|path| std::path::Path::new(path).extension()).and_then(|ext| ext.to_str())
+    if r.get("path")
+        .and_then(Value::as_str)
+        .and_then(|path| std::path::Path::new(path).extension())
+        .and_then(|ext| ext.to_str())
         .is_some_and(|ext| ["pdf", "svg", "png"].iter().any(|format| ext.eq_ignore_ascii_case(format)))
     {
         super::exchange::report_appearance_only(s, &mut r);

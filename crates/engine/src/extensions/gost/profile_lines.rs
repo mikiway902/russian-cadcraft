@@ -65,7 +65,14 @@ fn check_treatment_endpoint(d: &Drawing, entity: &Entity, findings: &mut Vec<Val
     let scale = common.ltscale * d.header.f64("LTSCALE", 1.0);
     let period = pattern.pattern_length() * scale;
     let length = line.a.xy().dist(line.b.xy());
-    if !scale.is_finite() || scale <= 0.0 || !period.is_finite() || period <= 1e-12 || !length.is_finite() || length <= 1e-12 || length / period > 50_000.0 {
+    if !scale.is_finite()
+        || scale <= 0.0
+        || !period.is_finite()
+        || period <= 1e-12
+        || !length.is_finite()
+        || length <= 1e-12
+        || length / period > 50_000.0
+    {
         return;
     }
     let mut phase = length % period;
@@ -339,12 +346,15 @@ mod tests {
         let result = s.execute("line", &json!({"points":[[20,100],[80,100]]})).unwrap();
         let h = Handle::parse_hex(result["handles"][0].as_str().unwrap()).unwrap();
         for (length, scale, expected) in [(60.0, 1.0, true), (53.0, 1.0, false), (56.5, 1.0, true), (5.0, 1.0, false), (26.5, 0.5, false)] {
-            s.doc_mut().unwrap().modify_entity(h, |e| {
-                e.common.layer = "GOST-TREATMENT".into();
-                e.common.ltscale = scale;
-                let EntityKind::Line(line) = &mut e.kind else { panic!("line required") };
-                line.b.x = line.a.x + length;
-            }).unwrap();
+            s.doc_mut()
+                .unwrap()
+                .modify_entity(h, |e| {
+                    e.common.layer = "GOST-TREATMENT".into();
+                    e.common.ltscale = scale;
+                    let EntityKind::Line(line) = &mut e.kind else { panic!("line required") };
+                    line.b.x = line.a.x + length;
+                })
+                .unwrap();
             let before = s.doc().unwrap().clone();
             let report = super::super::run_check(&mut s, &json!({})).unwrap();
             let found = report["findings"].as_array().unwrap().iter().find(|f| f["code"] == "line.treatmentEndpoint");

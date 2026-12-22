@@ -219,13 +219,17 @@ fn run(s: &mut Session, value: &Value) -> Result<Value> {
             let geometry = Geometry::build(s, &parameters)?;
             let d = s.doc_mut()?;
             let block = geometry.block(d, &name);
-            let h = d.add(&space, common, EntityKind::Insert(Insert {
-                block: name.clone(),
-                insert: Vec2::new(at[0], at[1]).to3(0.0),
-                rotation: rotation.to_radians(),
-                scale: Vec3::new(scale, scale, scale),
-                ..Insert::default()
-            }))?;
+            let h = d.add(
+                &space,
+                common,
+                EntityKind::Insert(Insert {
+                    block: name.clone(),
+                    insert: Vec2::new(at[0], at[1]).to3(0.0),
+                    rotation: rotation.to_radians(),
+                    scale: Vec3::new(scale, scale, scale),
+                    ..Insert::default()
+                }),
+            )?;
             d.blocks.insert(name, Shared::new(block));
             report(s, h)
         }
