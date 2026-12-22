@@ -631,3 +631,46 @@ fn oblique_small_circular_section_keeps_thin_cross_without_duplicate_main_axis()
     assert!((length - 60.).abs() < 1e-8, "duplicated or incorrectly scaled centre cross: {length}");
     assert_eq!(relation(&s, target).source_marks, 0);
 }
+
+#[test]
+fn curved_symmetry_axis_uses_native_span_not_control_hull() {
+    let (mut s, id, source) = setup("top");
+    let p = parameters(&id, source, "imposed");
+    let canonical = sections::prepare_request(&s, &p).unwrap();
+    let request = sections::request(&canonical).unwrap();
+    let [ax, ay] = request.symmetry_axis.unwrap();
+    let axis = Vec2::new(ax, ay);
+    let across = Vec2::new(-ay, ax);
+    let center = Vec2::new(10., 10.);
+    let mut section = sections::tests::fixture();
+    section.plane = request.plane;
+    let d = Vec3::new(request.direction[0], request.direction[1], request.direction[2]);
+    let up = Vec3::new(request.up[0], request.up[1], request.up[2]);
+    let x = d.cross(up).normalized();
+    let y = x.cross(d);
+    section.projection.basis = Basis { x: [x.x, x.y, x.z], y: [y.x, y.y, y.z], direction: request.direction };
+    // These two native cubic Beziers have extent ±10, but controls at ±40/3.
+    section.caps[0].loops[0].edges = [
+        vec![center - across * 5., center + axis * (40. / 3.) - across * 5., center + axis * (40. / 3.) + across * 5., center + across * 5.],
+        vec![center + across * 5., center - axis * (40. / 3.) + across * 5., center - axis * (40. / 3.) - across * 5., center - across * 5.],
+    ]
+    .into_iter()
+    .map(|control| cadcraft_doc::HatchEdge::Spline(cadcraft_geom::Spline::from_control(control, 3)))
+    .collect();
+    section.symmetry = Some(cadcraft_doc::model_section::SectionSymmetry { axis: [ax, ay], center: [10., 10.], symmetric: true, tolerance_mm: 1e-9 });
+    let along = center.dot(axis);
+    section.axis_span = Some([along - 10., along + 10.]);
+    let out = sections::apply(&mut s, &id, &"a".repeat(64), &p, section).unwrap();
+    let target = handle(out["handle"].as_str().unwrap()).unwrap();
+    let block = s.doc().unwrap().block(&insert(&s, target).block).unwrap();
+    let axis_length: f64 = block
+        .entities
+        .iter()
+        .filter_map(|entity| {
+            let EntityKind::Line(line) = &entity.kind else { return None };
+            Some((line.b - line.a).len())
+        })
+        .sum();
+    // 20 mm native span plus 3 paper mm at each end, at the source's 1:2 scale.
+    assert!((axis_length - 32.).abs() < 1e-8, "control hull overextends the physical symmetry axis: {axis_length}");
+}

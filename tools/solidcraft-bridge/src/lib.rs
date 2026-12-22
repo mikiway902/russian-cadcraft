@@ -402,7 +402,13 @@ fn native_controls(segment: &solidcore_record::Seg2) -> usize {
 }
 
 /// Shared raw HLR contract for ordinary views and immutable section-result bodies.
-fn projection(model: &Model, bodies: &[LoadedBody], request: ViewQuery, budget: &Budget) -> Result<Value, Error> {
+fn projection(
+    model: &Model,
+    bodies: &[LoadedBody],
+    request: ViewQuery,
+    budget: &Budget,
+    remaining_section_geometry: Option<(usize, usize)>,
+) -> Result<Value, Error> {
     if request.source_sha256 != model.fingerprint.sha256 {
         return Err(Error::StaleModel);
     }

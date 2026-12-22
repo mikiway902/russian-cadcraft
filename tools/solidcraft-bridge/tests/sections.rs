@@ -540,3 +540,250 @@ fn oblique_triangle_symmetry_uses_directional_extrema_not_world_bbox_center() {
         }
     });
 }
+
+fn native_fixture(name: &str) -> (Worker, Value) {
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/models").canonicalize().unwrap();
+    let mut worker = Worker::new(vec![root.clone()]).unwrap();
+    let loaded = worker.call("v1.load", json!({"path":root.join(name)})).unwrap();
+    (worker, loaded)
+}
+
+fn axial_query(loaded: &Value, origin: [f64; 3], normal: [f64; 3], side: &str) -> Value {
+    let direction = if side == "positive" { normal } else { normal.map(|v| -v) };
+    json!({"source_sha256":loaded["source"]["sha256"],"plane":{"origin":origin,"normal":normal},
+        "kept_side":side,"direction":direction,"up":[0,1,0],"restore_axial_cavities":true})
+}
+
+fn material_area(response: &Value) -> f64 {
+    response["section"]["caps"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| {
+            let r: Region2 = serde_json::from_value(c["region"].clone()).unwrap();
+            r.outer.signed_area() + r.holes.iter().map(Loop2Geom::signed_area).sum::<f64>()
+        })
+        .sum()
+}
+
+fn assert_contour_references(response: &Value) {
+    let outlines = response["section"]["outlines"].as_array().unwrap();
+    assert!(!outlines.is_empty(), "{response}");
+    let mut referenced = vec![false; outlines.len()];
+    for cap in response["section"]["caps"].as_array().unwrap() {
+        let r: Region2 = serde_json::from_value(cap["region"].clone()).unwrap();
+        let rings: Vec<_> = std::iter::once(&r.outer).chain(&r.holes).collect();
+        let mut previous = None;
+        for omission in cap["outline_omissions"].as_array().unwrap() {
+            let li = omission["loop"].as_u64().unwrap() as usize;
+            let lo = omission["start"].as_u64().unwrap() as usize;
+            let hi = omission["end"].as_u64().unwrap() as usize;
+            let oi = omission["outline"].as_u64().unwrap() as usize;
+            assert!(lo < hi && hi <= rings[li].segs.len());
+            assert!(previous.is_none_or(|(last_loop, last_end)| li > last_loop || (li == last_loop && lo >= last_end)));
+            previous = Some((li, hi));
+            referenced[oi] = true;
+            for key in ["source_body", "source_placement", "result_body"] {
+                assert_eq!(outlines[oi][key], cap[key]);
+            }
+        }
+    }
+    assert!(referenced.into_iter().all(|v| v), "{response}");
+    for outline in outlines {
+        let segs: Vec<Seg2> = serde_json::from_value(outline["segs"].clone()).unwrap();
+        let tolerance = outline["provenance"]["planar_read_tolerance_mm"].as_f64().unwrap();
+        for pair in segs.windows(2) {
+            assert!((pair[0].end() - pair[1].start()).len() <= tolerance);
+        }
+        assert_eq!((segs[0].start() - segs.last().unwrap().end()).len() <= tolerance, outline["closed"].as_bool().unwrap());
+        assert!(!outline["provenance"]["entry_faces"].as_array().unwrap().is_empty());
+    }
+}
+
+#[test]
+fn native_cross_bore_restores_full_circle_and_inclined_ellipse_both_sides_without_changing_material_or_source() {
+    kernel_test(|| {
+        let (mut worker, loaded) = native_fixture("axial-cross-bore.sc");
+        let before = geometry_snapshot(&mut worker, &loaded);
+        for side in ["positive", "negative"] {
+            for tilt in [0., 0.2] {
+                let mut request = axial_query(&loaded, [40., 0., 0.], [1., 0., tilt], side);
+                let mut raw_request = request.clone();
+                raw_request["restore_axial_cavities"] = json!(false);
+                let raw = worker.call("v1.section", raw_request).unwrap();
+                request["symmetry_axis"] = json!([0., 1.]);
+                let restored = worker.call("v1.section", request).unwrap();
+                assert_contour_references(&restored);
+                assert_eq!(restored["quality"], raw["quality"]);
+                assert_eq!(restored["drawing"]["lines"], raw["drawing"]["lines"]);
+                assert!((material_area(&restored) - material_area(&raw)).abs() < 1e-6);
+                assert!(restored["section"]["caps"].as_array().unwrap().len() > 1);
+                let outlines = restored["section"]["outlines"].as_array().unwrap();
+                assert_eq!(outlines.len(), 1, "one full exterior contour, not duplicated physical arcs");
+                assert_eq!(outlines[0]["closed"], true);
+                let ring = Loop2 { segs: serde_json::from_value(outlines[0]["segs"].clone()).unwrap() };
+                assert!((ring.signed_area().abs() - 225. * std::f64::consts::PI * (1. + tilt * tilt).sqrt()).abs() < 1e-3);
+                assert!(ring.segs.iter().all(|s| matches!(s, Seg2::Arc { .. } | Seg2::Conic { .. })));
+                // Pinned half-space native borders differ from their exact reflection by
+                // >1e-7 mm (including recognized partial arcs), beyond report tolerance1e-9.
+                // The ideal shaft is symmetric; the actual displayed curves are not.
+                assert_symmetry(&restored, [0., 1.], false);
+                let span: [f64; 2] = serde_json::from_value(restored["section"]["axis_span_mm"].clone()).unwrap();
+                assert!((span[1] - span[0] - 30.).abs() < 1e-6);
+                assert_eq!(raw["section"]["outlines"], json!([]));
+                assert!(raw["section"]["caps"].as_array().unwrap().iter().all(|c| c["outline_omissions"] == json!([])));
+            }
+        }
+        assert_eq!(geometry_snapshot(&mut worker, &loaded), before);
+    });
+}
+
+#[test]
+fn native_box_and_blind_conical_recess_restore_connected_open_lines_without_hatching_void() {
+    kernel_test(|| {
+        for name in ["axial-box-bore.sc", "axial-blind-conical-recess.sc"] {
+            let (mut worker, loaded) = native_fixture(name);
+            let before = geometry_snapshot(&mut worker, &loaded);
+            for side in ["positive", "negative"] {
+                let mut request = axial_query(&loaded, [0., 0., 0.], [1., 0., 0.], side);
+                let mut raw_request = request.clone();
+                raw_request["restore_axial_cavities"] = json!(false);
+                let raw = worker.call("v1.section", raw_request).unwrap();
+                request["symmetry_axis"] = json!([0., 1.]);
+                let restored = worker.call("v1.section", request).unwrap();
+                assert_contour_references(&restored);
+                assert!((material_area(&restored) - material_area(&raw)).abs() < 1e-6);
+                assert!(material_area(&restored) < 900.);
+                assert_eq!(restored["drawing"]["lines"], raw["drawing"]["lines"]);
+                for outline in restored["section"]["outlines"].as_array().unwrap() {
+                    assert_eq!(outline["closed"], false);
+                    let segs: Vec<Seg2> = serde_json::from_value(outline["segs"].clone()).unwrap();
+                    assert!(segs.iter().all(|s| matches!(s, Seg2::Line { .. })));
+                }
+                assert_symmetry(&restored, [0., 1.], true);
+            }
+            assert_eq!(geometry_snapshot(&mut worker, &loaded), before);
+        }
+    });
+}
+
+#[test]
+fn native_mixed_bores_remove_only_the_selected_entry_loops() {
+    kernel_test(|| {
+        let (mut worker, loaded) = native_fixture("axial-mixed-bores.sc");
+        let before = geometry_snapshot(&mut worker, &loaded);
+        let response = worker.call("v1.section", axial_query(&loaded, [40., 0., 0.], [1., 0., 0.], "positive")).unwrap();
+        assert_contour_references(&response);
+        for outline in response["section"]["outlines"].as_array().unwrap() {
+            assert!(outline["provenance"]["retained_inner_loops"].as_u64().unwrap() > 0);
+            assert!(outline["provenance"]["selected_entry_loops"].as_u64().unwrap() > 0);
+        }
+        assert_eq!(geometry_snapshot(&mut worker, &loaded), before);
+    });
+}
+
+#[test]
+fn no_cavity_or_noncontaining_axis_leaves_section_unchanged() {
+    kernel_test(|| {
+        let fixture = Fixture::new();
+        let shaft = solidcraft_kernel::cylinder(Vec3::ZERO, Vec3::X, 15., 80.).unwrap();
+        let tool = solidcraft_kernel::cylinder(Vec3::new(20., -20., 0.), Vec3::Y, 4., 40.).unwrap();
+        let bored = solidcraft_kernel::boolean(&shaft, &tool, BoolOp::Cut).unwrap().unwrap();
+        for body in [&shaft, &bored] {
+            let (mut worker, loaded) = fixture.load(&[("unchanged", body)]);
+            let request = axial_query(&loaded, [40., 0., 0.], [1., 0., 0.], "positive");
+            let restored = worker.call("v1.section", request.clone()).unwrap();
+            let mut raw = request;
+            raw["restore_axial_cavities"] = json!(false);
+            let raw = worker.call("v1.section", raw).unwrap();
+            assert_eq!(restored["section"], raw["section"]);
+            assert_eq!(restored["quality"], raw["quality"]);
+            assert_eq!(restored["drawing"]["lines"], raw["drawing"]["lines"]);
+        }
+    });
+}
+
+#[test]
+fn truly_disconnected_section_refuses_restoration_instead_of_fabricating_connectivity() {
+    kernel_test(|| {
+        let fixture = Fixture::new();
+        let left = solidcraft_kernel::box_solid(Vec3::new(-10., -5., 0.), Vec3::new(-5., 5., 20.)).unwrap();
+        let right = solidcraft_kernel::box_solid(Vec3::new(5., -5., 0.), Vec3::new(10., 5., 20.)).unwrap();
+        let bridge = solidcraft_kernel::box_solid(Vec3::new(-6., -5., 15.), Vec3::new(6., 5., 20.)).unwrap();
+        let joined = solidcraft_kernel::boolean(&left, &bridge, BoolOp::Union).unwrap().unwrap();
+        let joined = solidcraft_kernel::boolean(&joined, &right, BoolOp::Union).unwrap().unwrap();
+        let (mut worker, loaded) = fixture.load(&[("connected above the section", &joined)]);
+        let mut request = query(&loaded, 10., "positive");
+        request["restore_axial_cavities"] = json!(true);
+        assert!(matches!(worker.call("v1.section",request),Err(Error::Geometry(s)) if s.contains("disconnected") && s.contains("cutaway")));
+    });
+}
+
+#[test]
+fn native_open_curved_restoration_keeps_whole_curve_symmetry_and_physical_material() {
+    kernel_test(|| {
+        let (mut worker, loaded) = native_fixture("axial-open-curved.sc");
+        let before = geometry_snapshot(&mut worker, &loaded);
+        for side in ["positive", "negative"] {
+            let mut request = axial_query(&loaded, [40., 0., 0.], [1., 0., 0.], side);
+            let mut raw = request.clone();
+            raw["restore_axial_cavities"] = json!(false);
+            let raw = worker.call("v1.section", raw).unwrap();
+            request["symmetry_axis"] = json!([1., 0.]);
+            let response = worker.call("v1.section", request).unwrap();
+            assert_contour_references(&response);
+            assert!((material_area(&response) - material_area(&raw)).abs() < 1e-6);
+            assert_eq!(response["quality"], raw["quality"]);
+            assert_eq!(response["drawing"]["lines"], raw["drawing"]["lines"]);
+            assert!(response["section"]["outlines"].as_array().unwrap().iter().any(|o| {
+                let segs: Vec<Seg2> = serde_json::from_value(o["segs"].clone()).unwrap();
+                o["closed"] == false && segs.iter().any(|s| !matches!(s, Seg2::Line { .. }))
+            }));
+            // Native trimmed-cap reflection mismatch exceeds3.5e-7 mm. No false
+            // 1e-9 symmetry certificate for the idealized source design.
+            assert_symmetry(&response, [1., 0.], false);
+        }
+        assert_eq!(geometry_snapshot(&mut worker, &loaded), before);
+    });
+}
+
+#[test]
+fn native_stepped_coplanar_face_is_subtracted_without_suppressing_its_new_difference_border() {
+    kernel_test(|| {
+        let (mut worker, loaded) = native_fixture("axial-stepped-recess.sc");
+        let before = geometry_snapshot(&mut worker, &loaded);
+        let mut request = query(&loaded, 15., "negative");
+        request["restore_axial_cavities"] = json!(true);
+        request["symmetry_axis"] = json!([0., 1.]);
+        let response = worker.call("v1.section", request).unwrap();
+        assert_contour_references(&response);
+        assert!((material_area(&response) - 420.).abs() < 1e-5, "original coplanar area was hatched: {response}");
+        let mut excluded = false;
+        let mut unsuppressed_step_border = false;
+        for cap in response["section"]["caps"].as_array().unwrap() {
+            if !cap["provenance"]["excluded_original_coplanar_faces"].as_array().unwrap().is_empty() {
+                excluded = true;
+                assert_eq!(cap["provenance"]["boundary_operation"], "native_coplanar_sheet_difference_from_original_coplanar_faces");
+            }
+            let region: Region2 = serde_json::from_value(cap["region"].clone()).unwrap();
+            for (li, ring) in std::iter::once(&region.outer).chain(&region.holes).enumerate() {
+                for (si, seg) in ring.segs.iter().enumerate() {
+                    if let Seg2::Line { a, b } = seg
+                        && (a.x - 20.).abs() < 1e-6
+                        && (b.x - 20.).abs() < 1e-6
+                    {
+                        assert!(!cap["outline_omissions"].as_array().unwrap().iter().any(|o| {
+                            o["loop"].as_u64() == Some(li as u64)
+                                && o["start"].as_u64().unwrap() <= si as u64
+                                && (si as u64) < o["end"].as_u64().unwrap()
+                        }));
+                        unsuppressed_step_border = true;
+                    }
+                }
+            }
+        }
+        assert!(excluded && unsuppressed_step_border, "{response}");
+        assert_symmetry(&response, [0., 1.], true);
+        assert_eq!(geometry_snapshot(&mut worker, &loaded), before);
+    });
+}
