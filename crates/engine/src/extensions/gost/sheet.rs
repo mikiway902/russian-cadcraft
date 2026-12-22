@@ -1,5 +1,5 @@
 //! Native paper-space sheets, constructed from GOST R 2.104-2023, appendix B,
-//! forms 1 and 2a (September 2024 corrected edition). Coordinates are paper mm.
+//! forms 1, 2 and 2a (September 2024 corrected edition). Coordinates are paper mm.
 //! Conditional dashed boxes 24–25, 27–30, 33–34 and organisation-defined 36–41
 //! are deliberately not implied by this preset. It does not certify a document.
 
@@ -8,6 +8,7 @@ use std::sync::Arc;
 
 use cadcraft_doc::{Attrib, Block, Common, Entity, EntityKind, HAlign, Insert, Layout, Line, PageSetup, Space, Text, VAlign};
 use cadcraft_geom::{Vec2, Vec3};
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::cmd::{CommandSpec, bad};
@@ -30,7 +31,49 @@ const ROLES: [(&str, &str); 6] = [
 pub(super) fn specs() -> Vec<CommandSpec> {
     vec![CommandSpec::new(CMD, "GOST Drawing Sheet", run)
         .menu(&["Format", "GOST", "GOST Drawing Sheet"])
-        .params("{layout?: unique name (default GOST1, GOST2, …), format?: A4|A3|A2|A1|A0 (A4), landscape?: bool (false; A4 portrait only), form?: \"1\"|\"2a\" (1), fields?: {ATTRIBUTE_TAG: string} (case-insensitive; see returned fields), font?, scale?} → {layout, block, insert, width, height, form, fields, warnings, limitations}")]
+        .params("{layout?: unique name (default GOST1, GOST2, …), format?: tabulated GOST 2.301 format (A4; see gost.sheet.formats), landscape?: bool (false; basic A4 portrait only), form?: \"1\"|\"2\"|\"2a\" (1; explicit forms independent by default), fields?: {ATTRIBUTE_TAG: string} (case-insensitive; see returned fields), font?, scale?} → {layout, block, insert, width, height, form, fields, warnings, limitations}")]
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(super) enum Form {
+    #[serde(rename = "1")]
+    GraphicalFirst,
+    #[serde(rename = "2")]
+    TextFirst,
+    #[serde(rename = "2a")]
+    Continuation,
+}
+
+impl Form {
+    pub(super) fn parse(value: &str) -> Result<Self> {
+        match value {
+            "1" => Ok(Self::GraphicalFirst),
+            "2" => Ok(Self::TextFirst),
+            "2a" => Ok(Self::Continuation),
+            _ => Err(bad(CMD, "`form` must be \"1\", \"2\" or \"2a\"")),
+        }
+    }
+
+    pub(super) fn code(self) -> &'static str {
+        match self {
+            Self::GraphicalFirst => "1",
+            Self::TextFirst => "2",
+            Self::Continuation => "2a",
+        }
+    }
+}
+
+pub(super) fn form_fields(form: Form) -> Result<BTreeSet<String>> {
+    let q = SheetParams {
+        layout: String::new(),
+        block: String::new(),
+        format: "A4".into(),
+        portrait: (210.0, 297.0),
+        landscape: false,
+        form,
+        values: BTreeMap::new(),
+    };
+    Ok(SheetGeometry::build(&q)?.tags)
 }
 
 struct SheetParams {
@@ -39,7 +82,7 @@ struct SheetParams {
     format: String,
     portrait: (f64, f64),
     landscape: bool,
-    first: bool,
+    form: Form,
     values: BTreeMap<String, String>,
 }
 
@@ -58,15 +101,10 @@ impl SheetParams {
                 return Err(bad(CMD, format!("unknown parameter `{key}`")));
             }
         }
-        let format = string_param(p, "format", "A4")?.to_ascii_uppercase();
-        let portrait = match format.as_str() {
-            "A4" => (210.0, 297.0),
-            "A3" => (297.0, 420.0),
-            "A2" => (420.0, 594.0),
-            "A1" => (594.0, 841.0),
-            "A0" => (841.0, 1189.0),
-            _ => return Err(bad(CMD, "`format` must be A4, A3, A2, A1 or A0")),
-        };
+        let &(code, width, height) = super::formats::named(string_param(p, "format", "A4")?)
+            .ok_or_else(|| bad(CMD, "`format` must be a tabulated GOST format; see gost.sheet.formats"))?;
+        let format = code.to_owned();
+        let portrait = (width, height);
         let landscape = match p.get("landscape") {
             None => false,
             Some(v) => v.as_bool().ok_or_else(|| bad(CMD, "`landscape` must be a boolean"))?,
@@ -75,11 +113,10 @@ impl SheetParams {
             return Err(bad(CMD, "GOST drawing sheets of format A4 must be portrait"));
         }
         let default_form = if super::book::automatic(p)? && super::book::managed_count(s.doc()?)? > 0 { "2a" } else { "1" };
-        let first = match string_param(p, "form", default_form)? {
-            "1" => true,
-            "2a" => false,
-            _ => return Err(bad(CMD, "`form` must be \"1\" or \"2a\"")),
-        };
+        let form = Form::parse(string_param(p, "form", default_form)?)?;
+        if form == Form::TextFirst && super::book::automatic(p)? {
+            return Err(bad(CMD, "form 2 is an independent text-document sheet; set automatic to false"));
+        }
         let d = s.doc()?;
         let layout = match p.get("layout") {
             Some(v) => v.as_str().ok_or_else(|| bad(CMD, "`layout` must be a string"))?.trim().to_string(),
@@ -115,7 +152,7 @@ impl SheetParams {
         if values.get("FORMAT").is_some_and(|v| v != &format) {
             return Err(bad(CMD, "FORMAT field must match the sheet's format"));
         }
-        Ok(Self { layout, block, format, portrait, landscape, first, values })
+        Ok(Self { layout, block, format, portrait, landscape, form, values })
     }
 
     fn size(&self) -> (f64, f64) {
@@ -199,7 +236,7 @@ impl SheetGeometry {
             if a.text.value.is_empty() {
                 continue;
             }
-            let width = field_width(&a.tag, q.first);
+            let width = field_width(&a.tag, q.form);
             let unit_width = cadcraft_fonts::text_width(&font, &a.text.value, 1.0, width_factor);
             let height = [7.0, 5.0, 3.5, 2.5].into_iter().find(|h| *h <= a.text.height && unit_width * h <= width);
             let Some(height) = height.filter(|_| unit_width.is_finite() && unit_width > 0.0) else {
@@ -347,20 +384,20 @@ impl SheetGeometry {
     }
 
     fn build(q: &SheetParams) -> Result<Self> {
-        Self::build_for(q, true)
+        Self::build_for(q, true, q.form != Form::TextFirst)
     }
 
-    fn build_for(q: &SheetParams, strict: bool) -> Result<Self> {
+    fn build_for(q: &SheetParams, strict: bool, graphical: bool) -> Result<Self> {
         let mut g = Self::new();
         let (w, h) = q.size();
         let x = w - 190.0;
         g.rect(20.0, 5.0, w - 25.0, h - 10.0);
-        if q.first {
-            g.first(q, x);
-        } else {
-            g.subsequent(q, x);
+        match q.form {
+            Form::GraphicalFirst => g.first(q, x),
+            Form::TextFirst => form_two(&mut g, q, x),
+            Form::Continuation => g.subsequent(q, x),
         }
-        g.supplementary(q, w, h, x, true);
+        g.supplementary(q, w, h, x, graphical);
         for tag in q.values.keys() {
             if strict && !g.tags.contains(tag) {
                 return Err(bad(CMD, format!("unknown or inapplicable attribute `{tag}` for this form")));
@@ -371,11 +408,11 @@ impl SheetGeometry {
 }
 
 /// Usable widths along the text baseline, allowing for cell borders and captions.
-fn field_width(tag: &str, first: bool) -> f64 {
+fn field_width(tag: &str, form: Form) -> f64 {
     match tag {
         "DESIGNATION_TOP" => 68.0,
         "DESIGNATION" => {
-            if first {
+            if form != Form::Continuation {
                 108.0
             } else {
                 98.0
@@ -387,13 +424,21 @@ fn field_width(tag: &str, first: bool) -> f64 {
         "SCALE" => 16.0,
         "VERSION" => 8.0,
         "SHEET" => {
-            if first {
+            if form == Form::TextFirst {
+                13.0
+            } else if form == Form::GraphicalFirst {
                 6.0
             } else {
                 8.0
             }
         }
-        "SHEETS" => 10.0,
+        "SHEETS" => {
+            if form == Form::TextFirst {
+                18.0
+            } else {
+                10.0
+            }
+        }
         "LITERA1" | "LITERA2" | "LITERA3" => 4.0,
         "INVENTORY" | "REPLACES_INVENTORY" | "DUPLICATE_INVENTORY" => 23.0,
         "INVENTORY_SIGNATURE_DATE" | "DUPLICATE_SIGNATURE_DATE" => 33.0,
@@ -413,6 +458,61 @@ fn field_width(tag: &str, first: bool) -> f64 {
     }
 }
 
+/// The same appendix Б form 2 geometry serves independent sheets and specifications.
+fn form_two(g: &mut SheetGeometry, q: &SheetParams, x: f64) {
+    g.line((x, 45.0), (x + 185.0, 45.0), true);
+    if x > 20.0 {
+        g.line((x, 45.0), (x, 5.0), true);
+    }
+    for col in [17.0, 40.0, 55.0, 65.0] {
+        g.line((x + col, 5.0), (x + col, 30.0), true);
+    }
+    for row in 1..=5 {
+        g.line((x, 5.0 + f64::from(row) * 5.0), (x + 65.0, 5.0 + f64::from(row) * 5.0), row == 5);
+    }
+    for (row, (key, label)) in
+        [("DEVELOPER", "Разраб."), ("CHECKER", "Пров."), ("EXTRA_ROLE", ""), ("NORM_CONTROL", "Н. контр."), ("APPROVER", "Утв.")]
+            .into_iter()
+            .enumerate()
+    {
+        let y = 27.5 - row as f64 * 5.0;
+        if label.is_empty() {
+            g.field(q, "EXTRA_ROLE_LABEL", "", (x + 8.5, y), 2.5, 0.0);
+        } else {
+            g.label(label, x + 8.5, y);
+        }
+        g.field(q, key, "", (x + 28.5, y), 2.5, 0.0);
+        g.field(q, &format!("{key}_SIGNATURE"), "", (x + 47.5, y), 2.5, 0.0);
+        g.field(q, &format!("{key}_DATE"), "", (x + 60.0, y), 2.5, 0.0);
+    }
+    g.revisions(q, x, 30.0, 2);
+    g.line((x + 65.0, 30.0), (x + 185.0, 30.0), true);
+    g.line((x + 135.0, 5.0), (x + 135.0, 30.0), true);
+    g.line((x + 135.0, 20.0), (x + 185.0, 20.0), true);
+    g.line((x + 135.0, 25.0), (x + 185.0, 25.0), false);
+    for col in [150.0, 165.0] {
+        g.line((x + col, 20.0), (x + col, 30.0), true);
+    }
+    for col in [140.0, 145.0] {
+        g.line((x + col, 20.0), (x + col, 25.0), false);
+    }
+    g.line((x + 175.0, 30.0), (x + 175.0, 45.0), true);
+    g.line((x + 175.0, 40.0), (x + 185.0, 40.0), false);
+    g.field(q, "TITLE", "", (x + 100.0, 17.5), 5.0, 0.0);
+    g.field(q, "DESIGNATION", "", (x + 120.0, 37.5), 5.0, 0.0);
+    g.label("Лит.", x + 142.5, 27.5);
+    g.label("Лист", x + 157.5, 27.5);
+    g.label("Листов", x + 175.0, 27.5);
+    g.label("Вер.", x + 180.0, 42.5);
+    for n in 1..=3 {
+        g.field(q, &format!("LITERA{n}"), "", (x + 132.5 + f64::from(n) * 5.0, 22.5), 3.5, 0.0);
+    }
+    g.field(q, "SHEET", "1", (x + 157.5, 22.5), 3.5, 0.0);
+    g.field(q, "SHEETS", "1", (x + 175.0, 22.5), 3.5, 0.0);
+    g.field(q, "ORG", "", (x + 160.0, 12.5), 3.5, 0.0);
+    g.field(q, "VERSION", "", (x + 180.0, 35.0), 3.5, 0.0);
+}
+
 /// Text-document forms 2/2a, appendix B. No rotated graphical-only field 26.
 pub(in crate::extensions) fn text_document(
     d: &cadcraft_doc::Drawing,
@@ -420,68 +520,13 @@ pub(in crate::extensions) fn text_document(
     number: usize,
     count: usize,
 ) -> Result<Vec<(Common, EntityKind)>> {
-    let first = number == 1;
+    let form = if number == 1 { Form::TextFirst } else { Form::Continuation };
     let mut values = fields.clone();
     values.insert("SHEET".into(), number.to_string());
     values.insert("SHEETS".into(), count.to_string());
     let q =
-        SheetParams { layout: String::new(), block: String::new(), format: "A4".into(), portrait: (210.0, 297.0), landscape: false, first, values };
-    let mut g = SheetGeometry::new();
-    g.rect(20.0, 5.0, 185.0, 287.0);
-    let x = 20.0;
-    if first {
-        g.line((x, 45.0), (x + 185.0, 45.0), true);
-        for col in [17.0, 40.0, 55.0, 65.0] {
-            g.line((x + col, 5.0), (x + col, 30.0), true);
-        }
-        for row in 1..=5 {
-            g.line((x, 5.0 + f64::from(row) * 5.0), (x + 65.0, 5.0 + f64::from(row) * 5.0), row == 5);
-        }
-        for (row, (key, label)) in
-            [("DEVELOPER", "Разраб."), ("CHECKER", "Пров."), ("EXTRA_ROLE", ""), ("NORM_CONTROL", "Н. контр."), ("APPROVER", "Утв.")]
-                .into_iter()
-                .enumerate()
-        {
-            let y = 27.5 - row as f64 * 5.0;
-            if label.is_empty() {
-                g.field(&q, "EXTRA_ROLE_LABEL", "", (x + 8.5, y), 2.5, 0.0);
-            } else {
-                g.label(label, x + 8.5, y);
-            }
-            g.field(&q, key, "", (x + 28.5, y), 2.5, 0.0);
-            g.field(&q, &format!("{key}_SIGNATURE"), "", (x + 47.5, y), 2.5, 0.0);
-            g.field(&q, &format!("{key}_DATE"), "", (x + 60.0, y), 2.5, 0.0);
-        }
-        g.revisions(&q, x, 30.0, 2);
-        g.line((x + 65.0, 30.0), (x + 185.0, 30.0), true);
-        g.line((x + 135.0, 5.0), (x + 135.0, 30.0), true);
-        g.line((x + 135.0, 20.0), (x + 185.0, 20.0), true);
-        g.line((x + 135.0, 25.0), (x + 185.0, 25.0), false);
-        for col in [150.0, 165.0] {
-            g.line((x + col, 20.0), (x + col, 30.0), true);
-        }
-        for col in [140.0, 145.0] {
-            g.line((x + col, 20.0), (x + col, 25.0), false);
-        }
-        g.line((x + 175.0, 30.0), (x + 175.0, 45.0), true);
-        g.line((x + 175.0, 40.0), (x + 185.0, 40.0), false);
-        g.field(&q, "TITLE", "", (x + 100.0, 17.5), 5.0, 0.0);
-        g.field(&q, "DESIGNATION", "", (x + 120.0, 37.5), 5.0, 0.0);
-        g.label("Лит.", x + 142.5, 27.5);
-        g.label("Лист", x + 157.5, 27.5);
-        g.label("Листов", x + 175.0, 27.5);
-        g.label("Вер.", x + 180.0, 42.5);
-        for n in 1..=3 {
-            g.field(&q, &format!("LITERA{n}"), "", (x + 132.5 + f64::from(n) * 5.0, 22.5), 3.5, 0.0);
-        }
-        g.field(&q, "SHEET", "1", (x + 157.5, 22.5), 3.5, 0.0);
-        g.field(&q, "SHEETS", "1", (x + 175.0, 22.5), 3.5, 0.0);
-        g.field(&q, "ORG", "", (x + 160.0, 12.5), 3.5, 0.0);
-        g.field(&q, "VERSION", "", (x + 180.0, 35.0), 3.5, 0.0);
-    } else {
-        g.subsequent(&q, x);
-    }
-    g.supplementary(&q, 210.0, 297.0, x, false);
+        SheetParams { layout: String::new(), block: String::new(), format: "A4".into(), portrait: (210.0, 297.0), landscape: false, form, values };
+    let mut g = SheetGeometry::build_for(&q, false, false)?;
     g.fit_fields(&q, d, &json!({}))?;
     // Values are managed by the specification record, not independent duplicated attributes.
     Ok(g.entities
@@ -506,7 +551,7 @@ pub(super) fn initial(d: &mut cadcraft_doc::Drawing) {
         format: "A4".into(),
         portrait: (210.0, 297.0),
         landscape: false,
-        first: true,
+        form: Form::GraphicalFirst,
         values: BTreeMap::new(),
     };
     let mut geometry = SheetGeometry::new();
@@ -534,7 +579,7 @@ fn append(d: &mut cadcraft_doc::Drawing, q: &SheetParams, geometry: SheetGeometr
     let order = d.layouts.iter().map(|l| l.tab_order).max().unwrap_or(0).saturating_add(1);
     let mut block = Block::new(&q.block);
     block.units = 4; // DXF INSUNITS: mm, independent of the model's units.
-    block.description = format!("GOST R 2.104-2023 form {}, {}", if q.first { "1" } else { "2a" }, q.format);
+    block.description = format!("GOST R 2.104-2023 form {}, {}", q.form.code(), q.format);
     let mut attribs = Vec::new();
     for (common, kind) in geometry.entities {
         if let EntityKind::AttDef(ad) = &kind {
@@ -567,7 +612,7 @@ fn run_inner(s: &mut Session, p: &Value) -> Result<Value> {
     let (w, h) = q.size();
     let tags = geometry.tags.clone();
     let handle = append(s.doc_mut()?, &q, geometry);
-    super::book::created(s, handle, p)?;
+    super::book::created(s, handle, p, q.form)?;
     let block = match &s.doc()?.entity(handle).ok_or_else(|| bad(CMD, "sheet reference missing"))?.kind {
         EntityKind::Insert(i) => i.block.clone(),
         _ => return Err(bad(CMD, "sheet reference changed type")),
@@ -584,7 +629,7 @@ fn run_inner(s: &mut Session, p: &Value) -> Result<Value> {
     }
     Ok(json!({
         "layout": q.layout, "block": block, "insert": handle.hex(),
-        "format": q.format, "width": w, "height": h, "form": if q.first { "1" } else { "2a" },
+        "format": q.format, "width": w, "height": h, "form": q.form.code(),
         "fields": tags, "textFitted": fitted,
         "warnings": profile.get("warnings").cloned().unwrap_or_else(|| json!([])),
         "limitations": [
@@ -611,18 +656,12 @@ pub(super) fn rebuild(
     layout_name: &str,
     handle: cadcraft_doc::Handle,
     values: BTreeMap<String, String>,
-    first: bool,
+    form: Form,
     format: &str,
     landscape: bool,
 ) -> Result<()> {
-    let portrait = match format {
-        "A4" => (210.0, 297.0),
-        "A3" => (297.0, 420.0),
-        "A2" => (420.0, 594.0),
-        "A1" => (594.0, 841.0),
-        "A0" => (841.0, 1189.0),
-        _ => return Err(bad(CMD, "unsupported basic sheet format")),
-    };
+    let &(format, width, height) = super::formats::named(format).ok_or_else(|| bad(CMD, "unsupported sheet format; see gost.sheet.formats"))?;
+    let portrait = (width, height);
     if format == "A4" && landscape {
         return Err(bad(CMD, "A4 must be portrait"));
     }
@@ -637,14 +676,14 @@ pub(super) fn rebuild(
         format: format.into(),
         portrait,
         landscape,
-        first,
+        form,
         values,
     };
-    let mut geometry = SheetGeometry::build_for(&q, false)?;
+    let mut geometry = SheetGeometry::build_for(&q, false, form != Form::TextFirst)?;
     geometry.fit_fields(&q, d, &json!({}))?;
     let mut block = Block::new(&q.block);
     block.units = 4;
-    block.description = format!("GOST R 2.104-2023 form {}, {}", if first { "1" } else { "2a" }, format);
+    block.description = format!("GOST R 2.104-2023 form {}, {}", form.code(), format);
     let mut attribs = Vec::new();
     for (common, kind) in geometry.entities {
         if let EntityKind::AttDef(a) = &kind {

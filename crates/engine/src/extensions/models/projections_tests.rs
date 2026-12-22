@@ -350,6 +350,7 @@ fn completion_recomputes_live_placement_and_rejects_wrong_source_basis_or_qualit
     assert_eq!(s.doc().unwrap(), &before);
     let mut bad = projection.clone();
     bad.quality.open_bodies = 1;
+    bad.quality.analytic_complete = false;
     assert!(apply(&mut s, &p, bad.clone()).is_err());
     assert_eq!(s.doc().unwrap(), &before);
     let mut accept = p.clone();

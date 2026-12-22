@@ -1,6 +1,5 @@
-use super::text::{apply_override, inspected, linear_text};
+use super::text::linear_text;
 use super::{Arrowhead, DimConfig, DimGeometry, DimKind, Vec2, ext_line, readable};
-use crate::units::format_angle_with_separator;
 use cadcraft_geom::{Arc, ccw_sweep};
 
 pub(super) fn draw_jogged_radius(config: &DimConfig<'_>, g: &mut DimGeometry, text_angle_out: &mut f64, text_mid_out: &mut Vec2) {
@@ -176,11 +175,7 @@ pub(super) fn draw_angular(config: &DimConfig<'_>, g: &mut DimGeometry, text_ang
     let arc = if cadcraft_geom::angle_in_sweep(vertex.angle_to(arc_pt), s, e) { Arc::new(vertex, r, s, e) } else { Arc::new(vertex, r, e, s) };
     let sweep = ccw_sweep(arc.start, arc.end);
     g.measurement = sweep;
-    // DIMAZIN 1 / 2 suppress leading / trailing zeros (DIMZIN's bits 4 / 8).
-    let azin = (st.angular_zero_suppression & 3) * 4;
-    let txt = format_angle_with_separator(sweep, st.angular_unit, st.angular_decimals, azin, &st.decimal_separator);
-    // DIMPOST is a linear-dimension prefix/suffix; angles have their own format only.
-    g.mtext = inspected(apply_override(&txt, d), d);
+    g.mtext = super::text::angular_text(sweep, d, st);
     let mut pts = Vec::new();
     arc.tessellate(r * 1e-3, &mut pts);
     g.dim(pts);

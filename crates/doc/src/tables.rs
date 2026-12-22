@@ -219,6 +219,8 @@ pub struct DimStyle {
     pub tol_scale: f64,
     /// DIMTZIN zero suppression of tolerance values (DIMZIN bits).
     pub tol_zero_suppression: u8,
+    /// Omit exactly zero deviations; independent of decimal-digit suppression (DIMTZIN).
+    pub suppress_zero_tolerances: bool,
     /// DIMALT alternate units, DIMALTF factor, DIMALTD decimals, DIMAPOST template.
     pub alt: bool,
     pub alt_factor: f64,
@@ -397,6 +399,7 @@ impl Default for DimStyle {
             tol_decimals: 4,
             tol_scale: 1.0,
             tol_zero_suppression: 0,
+            suppress_zero_tolerances: false,
             alt: false,
             alt_factor: 25.4,
             alt_decimals: 2,

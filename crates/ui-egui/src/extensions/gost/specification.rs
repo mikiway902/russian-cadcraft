@@ -134,6 +134,8 @@ pub(super) fn dialog(app: &mut CadApp, ctx: &egui::Context, open: &mut bool) -> 
     let mut load = false;
     let mut apply = false;
     let mut close = false;
+    let mut export_path = temp::<String>(ctx, "gost_specification_export_path").unwrap_or_else(|| "specification.xlsx".into());
+    let mut export = false;
     egui::Window::new(crate::tl!("GOST Specification"))
         .id(egui::Id::unique("gostspecification"))
         .open(open)
@@ -152,6 +154,14 @@ pub(super) fn dialog(app: &mut CadApp, ctx: &egui::Context, open: &mut bool) -> 
                         st.result = None;
                     }
                 });
+                ui.horizontal(|ui| {
+                    ui.label(crate::tl!("Report file"));
+                    ui.text_edit_singleline(&mut export_path);
+                    if ui.add_enabled(!st.handle.is_empty() && !editor.conflict, egui::Button::new(crate::tl!("Export CSV / XLSX"))).clicked() {
+                        export = true;
+                    }
+                });
+                ui.small(crate::tl!("Export uses saved specification rows. Apply edits before exporting."));
                 ui.horizontal(|ui| {
                     ui.label(crate::tl!("Layout name"));
                     ui.add_enabled(st.handle.is_empty(), egui::TextEdit::singleline(&mut st.layout));
@@ -200,18 +210,23 @@ pub(super) fn dialog(app: &mut CadApp, ctx: &egui::Context, open: &mut bool) -> 
                                     ("name", crate::tl!("Name")),
                                     ("material", crate::tl!("Material")),
                                     ("note", crate::tl!("Note")),
+                                    ("format", crate::tl!("Format")),
+                                    ("zone", crate::tl!("Zone")),
                                 ] {
                                     ui.label(label);
                                     field(ui, row, key);
-                                    if key == "name" || key == "note" {
+                                    if matches!(key, "name" | "note" | "zone") {
                                         ui.end_row();
                                     }
                                 }
                                 ui.label(crate::tl!("Quantity"));
-                                let mut n = row["quantity"].as_u64().unwrap_or(1);
-                                if ui.add(egui::DragValue::new(&mut n).range(1..=1_000_000)).changed() {
-                                    row["quantity"] = json!(n);
+                                let mut amount = row["quantity"].as_str().map(str::to_owned).unwrap_or_else(|| row["quantity"].to_string());
+                                if ui.add(egui::TextEdit::singleline(&mut amount).desired_width(100.0).char_limit(24)).changed() {
+                                    row["quantity"] =
+                                        amount.replace(',', ".").parse::<serde_json::Number>().map(Value::Number).unwrap_or_else(|_| json!(amount));
                                 }
+                                ui.label(crate::tl!("Units"));
+                                field(ui, row, "unit");
                                 ui.end_row();
                             });
                         });
@@ -242,7 +257,11 @@ pub(super) fn dialog(app: &mut CadApp, ctx: &egui::Context, open: &mut bool) -> 
                                 ui.label(row["position"].as_u64().map(|n| n.to_string()).unwrap_or_default());
                                 ui.label(row["fields"]["designation"].as_str().unwrap_or(""));
                                 ui.label(row["fields"]["name"].as_str().unwrap_or(""));
-                                ui.label(row["quantity"].to_string());
+                                if let Some(text) = row["quantity"].as_str() {
+                                    ui.label(text);
+                                } else {
+                                    ui.label(row["quantity"].to_string());
+                                }
                                 ui.end_row();
                             }
                         });
@@ -288,6 +307,13 @@ pub(super) fn dialog(app: &mut CadApp, ctx: &egui::Context, open: &mut bool) -> 
             Err(e) => st.error = Some(e),
         }
     }
+    if export {
+        match app.run("gost.specification.export", json!({"handle":st.handle,"path":export_path})) {
+            Ok(_) => st.error = None,
+            Err(e) => st.error = Some(e),
+        }
+    }
+    set_temp(ctx, "gost_specification_export_path", export_path);
     if close {
         *open = false;
     }

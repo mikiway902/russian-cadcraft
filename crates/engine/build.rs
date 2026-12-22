@@ -95,7 +95,41 @@ fn generate() -> BuildResult<()> {
         return Err(invalid("default profile identity exceeds its XRECORD reader limit"));
     }
     fs::write(output, format!("{}\nconst DEFAULT_SELECTION_JSON: &str = {selection_json:?};\n", constructor(&profile)))?;
+    fs::write(PathBuf::from(std::env::var("OUT_DIR")?).join("gost_formats.rs"), sheet_formats(&profile, &catalog)?)?;
     Ok(())
+}
+
+fn sheet_formats(profile: &Profile, catalog: &Catalog) -> BuildResult<String> {
+    let standard = profile.standards.iter().find(|s| s.id == "gost-2-301").ok_or_else(|| invalid("sheet format standard missing"))?;
+    let evidence = catalog.standards.iter().find(|s| s.id == standard.id).ok_or_else(|| invalid("sheet format evidence missing"))?;
+    let mut output =
+        String::from("// Generated from the normative evidence catalog; do not edit.\npub(super) const FORMATS: &[(&str, f64, f64)] = &[\n");
+    let mut codes = BTreeSet::new();
+    for (id, reverse) in [("gost-2-301.basic-sizes", true), ("gost-2-301.additional-sizes", false)] {
+        let rule = evidence.rules.iter().find(|r| r.id == id).ok_or_else(|| invalid(format!("missing {id}")))?;
+        if rule.applies_to != standard.designation || rule.parameters["units"] != "paper_mm" {
+            return Err(invalid(format!("{id}: sheet format edition or units mismatch")));
+        }
+        let sizes = rule.parameters["sizes"].as_object().filter(|s| !s.is_empty()).ok_or_else(|| invalid(format!("{id}: empty sheet sizes")))?;
+        let mut rows: Vec<_> = sizes.iter().collect();
+        // Preserve the existing A4→A0 UI order, then table 2's family order.
+        rows.sort_by(|a, b| if reverse { b.0.cmp(a.0) } else { a.0.cmp(b.0) });
+        for (code, size) in rows {
+            if code.len() > 32 || !code.starts_with('A') || !code.bytes().all(|b| b.is_ascii_digit() || b == b'A' || b == b'x') || !codes.insert(code)
+            {
+                return Err(invalid(format!("{id}: invalid or duplicate format {code}")));
+            }
+            let pair = size.as_array().filter(|s| s.len() == 2).ok_or_else(|| invalid(format!("{id}: {code} requires two dimensions")))?;
+            let w = pair.first().and_then(Value::as_f64).ok_or_else(|| invalid(format!("{id}: {code} width missing")))?;
+            let h = pair.get(1).and_then(Value::as_f64).ok_or_else(|| invalid(format!("{id}: {code} height missing")))?;
+            if !w.is_finite() || !h.is_finite() || w <= 0.0 || h < w {
+                return Err(invalid(format!("{id}: {code} requires finite positive short/long dimensions")));
+            }
+            output.push_str(&format!("({code:?}, {w:?}, {h:?}),\n"));
+        }
+    }
+    output.push_str("];\n");
+    Ok(output)
 }
 
 // Lexicographical comparison is valid only after checking complete ISO calendar dates.

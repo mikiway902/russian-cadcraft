@@ -5,7 +5,8 @@ use cadcraft_doc::{
     EntityKind, HatchEdge, HatchLoop,
     model_projection::SourceReference,
     model_section::{
-        BodyDisposition, BodyStatus, KeptSide, Plane, Section, SectionCap, SectionRequest, SectionStatus, SectionSymmetry, SectionTopology,
+        BodyDisposition, BodyStatus, KeptSide, Plane, Section, SectionCap, SectionOutline, SectionOutlineOmission, SectionRequest, SectionStatus,
+        SectionSymmetry, SectionTopology,
     },
 };
 use cadcraft_geom::{Arc, Line, Segment, Vec2};
@@ -106,7 +107,23 @@ pub fn decode(result: &Value, request: &SectionRequest, sha: &str, bytes: u64, s
         return Err(invalid("section original body count/exclusions"));
     }
     let (drawing_segments, mut controls) = model_projection::preflight(result)?;
-    constant(result, "protocol", "cadcraft-section/2")?;
+    keys(
+        result,
+        &[
+            "protocol",
+            "source",
+            "units",
+            "basis",
+            "scale",
+            "quality",
+            "prepare_reports",
+            "drawing",
+            "source_mapping",
+            "visibility_contract",
+            "section",
+        ],
+    )?;
+    constant(result, "protocol", "cadcraft-section/3")?;
     constant(result, "source_mapping", SOURCE_MAPPING)?;
     constant(result, "visibility_contract", "raw_uncertain_and_covered_preserved_no_mesh_fallback")?;
     if result.pointer("/source/sha256").and_then(Value::as_str) != Some(sha) || result.pointer("/source/bytes").and_then(Value::as_u64) != Some(bytes)
@@ -114,6 +131,23 @@ pub fn decode(result: &Value, request: &SectionRequest, sha: &str, bytes: u64, s
         return Err(invalid("section source snapshot"));
     }
     let section = field(result, "section")?;
+    keys(
+        section,
+        &[
+            "plane",
+            "kept_side",
+            "status",
+            "topology_identity",
+            "cap_coordinates",
+            "cap_contract",
+            "atomicity",
+            "bodies",
+            "caps",
+            "outlines",
+            "symmetry",
+            "axis_span_mm",
+        ],
+    )?;
     for (key, expected) in [
         ("topology_identity", "section_result_local_only"),
         ("cap_coordinates", "world_origin_screen_mm_same_basis_and_scale_as_drawing"),
@@ -177,13 +211,22 @@ pub fn decode(result: &Value, request: &SectionRequest, sha: &str, bytes: u64, s
         return Err(invalid("section empty status"));
     }
     let cap_values = array(field(section, "caps")?)?;
-    if cap_values.len() > MAX_CAP_SEGMENTS {
-        return Err(Error::Limit("section caps"));
+    let outline_values = array(field(section, "outlines")?)?;
+    let mut native_records = cap_values.len();
+    add_count(&mut native_records, outline_values.len(), MAX_CAP_SEGMENTS, "section native records")?;
+    if !request.restore_axial_cavities && !outline_values.is_empty() {
+        return Err(invalid("unrequested section outlines"));
     }
-    let (mut cap_segments, mut total_segments, mut loops_count) = (0, drawing_segments, 0);
-    // Bound all cap work before allocating native paths. The projection preflight already
-    // bounded JSON depth/nodes/text for the entire response, including these caps.
+    let (mut cap_segments, mut total_segments, mut loops_count, mut omissions_count) = (0, drawing_segments, 0, 0);
+    // Preflight caps, restored chains and raw HLR jointly before allocating native paths.
+    // Projection preflight also bounds JSON depth/nodes/text for the entire response.
     for cap in cap_values {
+        keys(cap, &["source_body", "source_placement", "result_body", "face", "region", "outline_omissions", "provenance"])?;
+        let omissions = array(field(cap, "outline_omissions")?)?;
+        add_count(&mut omissions_count, omissions.len(), MAX_CAP_SEGMENTS, "section outline omissions")?;
+        if !request.restore_axial_cavities && !omissions.is_empty() {
+            return Err(invalid("unrequested section outline omissions"));
+        }
         let region = field(cap, "region")?;
         keys(region, &["outer", "holes"])?;
         let holes = array(field(region, "holes")?)?;
@@ -197,8 +240,20 @@ pub fn decode(result: &Value, request: &SectionRequest, sha: &str, bytes: u64, s
             add_count(&mut cap_segments, segs.len(), MAX_CAP_SEGMENTS, "section cap segments")?;
             add_count(&mut total_segments, segs.len(), MAX_SEGMENTS, "aggregate section segments")?;
             for segment in segs {
-                add_count(&mut controls, model_projection::segment_control_count(segment)?, MAX_CONTROLS, "aggregate section controls")?;
+                add_count(&mut controls, native_segment_control_count(segment)?, MAX_CONTROLS, "aggregate section controls")?;
             }
+        }
+    }
+    for outline in outline_values {
+        keys(outline, &["source_body", "source_placement", "result_body", "source_face", "component", "closed", "segs", "provenance"])?;
+        let segs = array(field(outline, "segs")?)?;
+        if segs.is_empty() {
+            return Err(invalid("empty section outline"));
+        }
+        add_count(&mut cap_segments, segs.len(), MAX_CAP_SEGMENTS, "section native segments")?;
+        add_count(&mut total_segments, segs.len(), MAX_SEGMENTS, "aggregate section segments")?;
+        for segment in segs {
+            add_count(&mut controls, native_segment_control_count(segment)?, MAX_CONTROLS, "aggregate section controls")?;
         }
     }
     let projection = model_projection::decode_preflighted(result, drawing_segments)?;
@@ -253,20 +308,63 @@ pub fn decode(result: &Value, request: &SectionRequest, sha: &str, bytes: u64, s
             loops.push(decode_loop(ring, i == 0, tolerance)?);
         }
         *cut.get_mut(source_body).ok_or(invalid("section cap source body"))? = true;
-        caps.push(SectionCap { source_body, source_placement, result_body, face, loops, provenance: provenance.clone() });
+        let mut outline_omissions = Vec::with_capacity(array(field(cap, "outline_omissions")?)?.len());
+        for omission in array(field(cap, "outline_omissions")?)? {
+            keys(omission, &["loop", "start", "end", "outline"])?;
+            let loop_index = index(field(omission, "loop")?)?;
+            let start = index(field(omission, "start")?)?;
+            let end = index(field(omission, "end")?)?;
+            let outline = index(field(omission, "outline")?)?;
+            outline_omissions.push(SectionOutlineOmission { loop_index, start, end, outline });
+        }
+        caps.push(SectionCap { source_body, source_placement, result_body, face, loops, outline_omissions, provenance: provenance.clone() });
     }
     if bodies.iter().zip(cut).any(|(b, has_cap)| (b.status == BodyStatus::Cut) != has_cap) {
         return Err(invalid("section cut/cap consistency"));
     }
-    if result_count == 0 && (!projection.lines.is_empty() || !projection.unsupported.is_empty() || !caps.is_empty()) {
+    let mut outlines = Vec::with_capacity(outline_values.len());
+    for value in outline_values {
+        let source_body = index(field(value, "source_body")?)?;
+        let body = bodies.get(source_body).ok_or(invalid("section outline original body"))?;
+        let source_placement = index(field(value, "source_placement")?)?;
+        let result_body = index(field(value, "result_body")?)?;
+        let source_face = index(field(value, "source_face")?)?;
+        let component = index(field(value, "component")?)?;
+        if source_placement != body.source_placement
+            || body.result_body != Some(result_body)
+            || body.status != BodyStatus::Cut
+            || source_face >= source_faces[source_body]
+        {
+            return Err(invalid("section outline original face/body mapping"));
+        }
+        let closed = field(value, "closed")?.as_bool().ok_or(invalid("section outline closed flag"))?;
+        let provenance = field(value, "provenance")?;
+        let tolerance = outline_provenance_check(provenance, source_faces[source_body])?;
+        let edges = decode_chain(array(field(value, "segs")?)?, closed, None, tolerance)?;
+        outlines.push(SectionOutline {
+            source_body,
+            source_placement,
+            result_body,
+            source_face,
+            component,
+            closed,
+            edges,
+            provenance: provenance.clone(),
+        });
+    }
+    if result_count == 0 && (!projection.lines.is_empty() || !projection.unsupported.is_empty() || !caps.is_empty() || !outlines.is_empty()) {
         return Err(invalid("section empty geometry consistency"));
     }
-    let symmetry = decode_symmetry(field(section, "symmetry")?, request.symmetry_axis, &caps)?;
-    Ok(Section { projection, plane, kept_side, status, bodies, caps, symmetry })
+    let mut decoded = Section { projection, plane, kept_side, status, bodies, caps, outlines, symmetry: None, axis_span: None };
+    decoded.validate_outline_graph(request.restore_axial_cavities).map_err(invalid)?;
+    decoded.symmetry = decode_symmetry(field(section, "symmetry")?, request.symmetry_axis, &decoded)?;
+    decoded.axis_span = decode_axis_span(field(section, "axis_span_mm")?, &decoded)?;
+    Ok(decoded)
 }
 
-fn decode_symmetry(value: &Value, requested: Option<[f64; 2]>, caps: &[SectionCap]) -> Result<Option<SectionSymmetry>, Error> {
-    let Some(axis) = requested.filter(|_| caps.len() == 1) else {
+fn decode_symmetry(value: &Value, requested: Option<[f64; 2]>, section: &Section) -> Result<Option<SectionSymmetry>, Error> {
+    let one_body = section.caps.first().is_some_and(|first| section.caps.iter().all(|cap| cap.source_body == first.source_body));
+    let Some(axis) = requested.filter(|_| one_body) else {
         return if value.is_null() { Ok(None) } else { Err(invalid("spurious section symmetry")) };
     };
     let report: SectionSymmetry = typed(value)?;
@@ -279,22 +377,61 @@ fn decode_symmetry(value: &Value, requested: Option<[f64; 2]>, caps: &[SectionCa
     {
         return Err(invalid("section symmetry center/tolerance"));
     }
-    let bounds = caps[0].conservative_bounds().ok_or(invalid("section symmetry cap boundary"))?;
+    let bounds = section.conservative_bounds().ok_or(invalid("section symmetry native boundary"))?;
     let [x, y] = report.center;
     if x < bounds.min.x || x > bounds.max.x || y < bounds.min.y || y > bounds.max.y {
-        return Err(invalid("section symmetry center outside cap"));
+        return Err(invalid("section symmetry center outside displayed geometry"));
     }
     Ok(Some(report))
 }
 
+fn decode_axis_span(value: &Value, section: &Section) -> Result<Option<[f64; 2]>, Error> {
+    let Some(report) = &section.symmetry else {
+        return if value.is_null() { Ok(None) } else { Err(invalid("spurious section axis span")) };
+    };
+    let span: [f64; 2] = typed(value)?;
+    let [lo, hi] = span;
+    let center = report.center[0] * report.axis[0] + report.center[1] * report.axis[1];
+    if !lo.is_finite() || !hi.is_finite() || lo >= hi || ((lo + (hi - lo) * 0.5) - center).abs() > report.tolerance_mm {
+        return Err(invalid("section axis span center/range"));
+    }
+    let bounds = section.conservative_bounds().ok_or(invalid("section axis span native boundary"))?;
+    let [x, y] = report.axis;
+    let (xmin, xmax) = if x >= 0.0 { (bounds.min.x, bounds.max.x) } else { (bounds.max.x, bounds.min.x) };
+    let (ymin, ymax) = if y >= 0.0 { (bounds.min.y, bounds.max.y) } else { (bounds.max.y, bounds.min.y) };
+    if lo < xmin * x + ymin * y - report.tolerance_mm || hi > xmax * x + ymax * y + report.tolerance_mm {
+        return Err(invalid("section axis span outside displayed geometry"));
+    }
+    Ok(Some(span))
+}
+
 fn provenance_check(v: &Value, source_faces: usize) -> Result<f64, Error> {
+    keys(
+        v,
+        &[
+            "kind",
+            "topology_identity",
+            "boundary_operation",
+            "curve_contract",
+            "operands",
+            "change",
+            "face_origins",
+            "excluded_original_coplanar_faces",
+            "planar_read_tolerance_mm",
+        ],
+    )?;
     for (key, expected) in [
         ("kind", "half_space_boolean_history"),
         ("topology_identity", "section_result_local_only"),
-        ("boundary_operation", "exact_planar_difference_from_original_coplanar_faces"),
         ("curve_contract", "upstream_exact_native_planar_read_with_reported_recognition_tolerance_not_symbolic_certificate"),
     ] {
         constant(v, key, expected)?;
+    }
+    if !matches!(
+        field(v, "boundary_operation")?.as_str(),
+        Some("exact_planar_difference_from_original_coplanar_faces" | "native_coplanar_sheet_difference_from_original_coplanar_faces")
+    ) {
+        return Err(invalid("section native boundary operation"));
     }
     let operands = array(field(v, "operands")?)?;
     if operands.len() != 2 || operands[0].as_str() != Some("original_source_body") || operands[1].as_str() != Some("half_space_tool") {
@@ -312,6 +449,7 @@ fn provenance_check(v: &Value, source_faces: usize) -> Result<f64, Error> {
             return Err(invalid("section face origin"));
         }
         let face = field(origin, "Face")?;
+        keys(face, &["operand", "face"])?;
         let operand = index(field(face, "operand")?)?;
         let face = index(field(face, "face")?)?;
         if operand > 1 || (operand == 0 && face >= source_faces) || (operand == 1 && face >= MAX_TOPOLOGY) {
@@ -334,8 +472,52 @@ fn provenance_check(v: &Value, source_faces: usize) -> Result<f64, Error> {
     Ok(tolerance)
 }
 
+fn outline_provenance_check(v: &Value, source_faces: usize) -> Result<f64, Error> {
+    keys(v, &["kind", "entry_faces", "selected_entry_loops", "retained_inner_loops", "planar_read_tolerance_mm", "curve_contract"])?;
+    constant(v, "kind", "native_axial_cavity_entry_restore")?;
+    constant(v, "curve_contract", "upstream_exact_native_planar_read_with_reported_recognition_tolerance_not_symbolic_certificate")?;
+    let faces = array(field(v, "entry_faces")?)?;
+    if faces.is_empty() {
+        return Err(invalid("section outline missing entry faces"));
+    }
+    let mut previous = None;
+    for value in faces {
+        let face = index(value)?;
+        if face >= source_faces || previous.is_some_and(|p| face <= p) {
+            return Err(invalid("section outline original entry faces"));
+        }
+        previous = Some(face);
+    }
+    if index(field(v, "selected_entry_loops")?)? == 0 {
+        return Err(invalid("section outline selected entry loops"));
+    }
+    index(field(v, "retained_inner_loops")?)?;
+    let tolerance = number(field(v, "planar_read_tolerance_mm")?)?;
+    if tolerance <= 0.0 || tolerance > 1e-3 {
+        return Err(invalid("section outline native read tolerance"));
+    }
+    Ok(tolerance)
+}
+
+fn native_segment_control_count(value: &Value) -> Result<usize, Error> {
+    let expected: &[&str] = match field(value, "type")?.as_str() {
+        Some("line") => &["type", "a", "b"],
+        Some("arc") => &["type", "center", "radius", "start", "sweep"],
+        Some("cubic") => &["type", "p0", "p1", "p2", "p3"],
+        Some("conic") => &["type", "a", "apex", "b", "w"],
+        Some("bezier") => &["type", "n", "p"],
+        _ => return Err(invalid("section native segment type")),
+    };
+    keys(value, expected)?;
+    model_projection::segment_control_count(value)
+}
+
 fn decode_loop(value: &Value, outer: bool, tolerance: f64) -> Result<HatchLoop, Error> {
-    let segments = array(field(value, "segs")?)?;
+    let edges = decode_chain(array(field(value, "segs")?)?, true, Some(outer), tolerance)?;
+    Ok(HatchLoop { vertices: Vec::new(), edges, outer, sources: Vec::new() })
+}
+
+fn decode_chain(segments: &[Value], closed: bool, winding: Option<bool>, tolerance: f64) -> Result<Vec<HatchEdge>, Error> {
     let mut edges = Vec::with_capacity(segments.len());
     let (mut first, mut last) = (None, None);
     let mut area = 0.0;
@@ -371,7 +553,9 @@ fn decode_loop(value: &Value, outer: bool, tolerance: f64) -> Result<HatchLoop, 
                 let a = *spline.control.first().ok_or(invalid("section spline controls"))?;
                 let b = *spline.control.last().ok_or(invalid("section spline controls"))?;
                 let origin = first.unwrap_or(a);
-                let term = if spline.weights.is_empty() {
+                let term = if !closed {
+                    0.0
+                } else if spline.weights.is_empty() {
                     bezier_area(&spline.control, origin)
                 } else {
                     (a - origin).cross(b - origin) + conic_factor(spline.weights[1]) * (spline.control[1] - a).cross(b - a)
@@ -398,13 +582,17 @@ fn decode_loop(value: &Value, outer: bool, tolerance: f64) -> Result<HatchLoop, 
         area += term;
         edges.push(edge);
     }
-    if first.zip(last).is_none_or(|(a, b)| a.dist(b) > tolerance) {
-        return Err(invalid("open section boundary closure"));
+    let (start, end) = first.zip(last).ok_or(invalid("empty section boundary"))?;
+    if (closed && start.dist(end) > tolerance) || (!closed && start == end) {
+        return Err(invalid("section boundary explicit closure"));
     }
-    if !area.is_finite() || area == 0.0 || (area > 0.0) != outer {
+    if closed && (!area.is_finite() || area == 0.0) {
+        return Err(invalid("section closed boundary area"));
+    }
+    if winding.is_some_and(|outer| !area.is_finite() || area == 0.0 || (area > 0.0) != outer) {
         return Err(invalid("section outer/hole winding"));
     }
-    Ok(HatchLoop { vertices: Vec::new(), edges, outer, sources: Vec::new() })
+    Ok(edges)
 }
 
 // Twice the signed Green area of a polynomial Bezier, integrated in Bernstein form.

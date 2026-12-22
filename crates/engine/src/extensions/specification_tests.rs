@@ -205,3 +205,94 @@ fn specification_page_transforms_and_partial_deletion_are_atomic_errors() {
     s.execute("erase", &json!({"handles":pages})).unwrap();
     assert!(s.doc().unwrap().entity(spec).is_none());
 }
+
+#[test]
+fn kits_and_documents_do_not_receive_component_positions() {
+    let mut s = crate::extensions::new_session();
+    let result = s
+        .execute(
+            CMD,
+            &json!({"layout":"Ручная","manual":[
+                {"id":"doc","section":"Документация","designation":"А.001СБ","name":"Сборочный чертёж","quantity":1},
+                {"id":"part","section":"Детали","designation":"А.001","name":"Втулка","quantity":2},
+                {"id":"kit","section":"Комплекты","designation":"А.010","name":"Комплект монтажных частей","quantity":1}
+            ]}),
+        )
+        .unwrap();
+    let handle = handle_result(&result);
+    let reopened = cadcraft_io::read_dxf(cadcraft_io::write_dxf(s.doc().unwrap()).as_bytes()).unwrap();
+    s.open_drawing(reopened, "manual specification", None);
+    let report = inspect_rows(&mut s, handle);
+    let rows = report["rows"].as_array().unwrap();
+    for (section, position) in [("Документация", Value::Null), ("Детали", json!(1)), ("Комплекты", Value::Null)] {
+        let row = rows.iter().find(|row| row["fields"]["section"] == section).unwrap();
+        assert_eq!(row["position"], position, "{row}");
+    }
+}
+
+#[test]
+fn manual_format_and_zone_survive_edit_undo_and_dxf_in_their_columns() {
+    let mut s = crate::extensions::new_session();
+    let mut row = json!({"id":"p","section":"Детали","designation":"А.001","name":"Втулка","quantity":1,"format":"А4","zone":"Б2"});
+    let spec = handle_result(&s.execute(CMD, &json!({"layout":"Ручная","manual":[row.clone()]})).unwrap());
+    row["format"] = json!("БЧ");
+    row["zone"] = json!("В3");
+    s.execute("gost.specification.edit", &json!({"handle":spec.hex(),"manual":[row]})).unwrap();
+    let report = inspect_rows(&mut s, spec);
+    assert_eq!(report["rows"][0]["fields"]["format"], "БЧ");
+    assert_eq!(report["rows"][0]["fields"]["zone"], "В3");
+    s.undo().unwrap();
+    let d = cadcraft_io::read_dxf(cadcraft_io::write_dxf(s.doc().unwrap()).as_bytes()).unwrap();
+    let record = load_record(&d, spec).unwrap();
+    let (rows, _) = rows(&d, &record).unwrap();
+    let pages = paginated(&d, &rows).unwrap();
+    let cells = pages[0].iter().find(|cells| cells[3] == "А.001").unwrap();
+    assert_eq!(&cells[..3], &["А4", "Б2", "1"]);
+}
+
+#[test]
+fn material_fraction_units_and_technician_amount_survive_native_dxf() {
+    let mut s = crate::extensions::new_session();
+    let manual = json!([
+        {"id":"oil","section":"Материалы","designation":"","name":"Масло","quantity":0.125,"unit":"кг"},
+        {"id":"paint","section":"Материалы","designation":"","name":"Краска","quantity":"Техн."}
+    ]);
+    let spec = handle_result(&s.execute(CMD, &json!({"layout":"Материалы","manual":manual})).unwrap());
+    let d = cadcraft_io::read_dxf(cadcraft_io::write_dxf(s.doc().unwrap()).as_bytes()).unwrap();
+    let record = load_record(&d, spec).unwrap();
+    let oil = record.manual.iter().find(|r| r.id == "oil").unwrap();
+    assert_eq!(oil.quantity, json!(0.125));
+    assert_eq!(oil.unit, "кг");
+    let (rows, _) = rows(&d, &record).unwrap();
+    let pages = paginated(&d, &rows).unwrap();
+    let amounts: Vec<_> = pages.iter().flatten().filter_map(|cells| (!cells[5].is_empty()).then_some(cells[5].as_str())).collect();
+    assert_eq!(amounts, ["Техн.", "0,125"]);
+    assert!(pages.iter().flatten().any(|cells| cells[6] == "кг"));
+}
+
+#[test]
+fn invalid_material_and_piece_quantities_do_not_mutate_the_document() {
+    let mut s = crate::extensions::new_session();
+    for (section, quantity, unit) in [
+        ("Детали", json!(0.5), ""),
+        ("Детали", json!("Техн."), ""),
+        ("Материалы", json!(0), ""),
+        ("Материалы", json!(-0.5), ""),
+        ("Материалы", json!("Техн."), "кг"),
+        ("Материалы", json!([]), ""),
+        ("Детали", json!(1), "кг"),
+        ("Материалы", json!(0.123456789), "кг"),
+    ] {
+        let before = s.doc().unwrap().clone();
+        assert!(
+            s.execute(
+                CMD,
+                &json!({"layout":"Недопустимо","manual":[
+                    {"id":"p","section":section,"designation":"","name":"Позиция","quantity":quantity,"unit":unit}
+                ]})
+            )
+            .is_err()
+        );
+        assert_eq!(s.doc().unwrap(), &before);
+    }
+}

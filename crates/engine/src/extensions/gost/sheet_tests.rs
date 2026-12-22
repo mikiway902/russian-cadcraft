@@ -27,6 +27,26 @@ fn has_line(block: &Block, a: (f64, f64), b: (f64, f64), layer: &str) -> bool {
     })
 }
 
+fn assert_additional_sheet(d: &Drawing, layout: &str, format: &str, portrait: (f64, f64), landscape: bool) {
+    let page = &d.layout(layout).unwrap().page;
+    assert_eq!((page.width_mm, page.height_mm), portrait);
+    assert_eq!(page.paper, format);
+    assert_eq!(page.landscape, landscape);
+    assert!(page.paper_mm);
+    let (w, h) = if landscape { (portrait.1, portrait.0) } else { portrait };
+    assert_eq!(cadcraft_render::sheet(d, layout).unwrap().size, Vec2::new(w, h));
+    let ins = insert(d, layout);
+    assert_eq!(attr(ins, "FORMAT").value, format);
+    let block = d.block(&ins.block).unwrap();
+    for (a, b) in
+        [((20.0, 5.0), (w - 5.0, 5.0)), ((w - 5.0, 5.0), (w - 5.0, h - 5.0)), ((w - 5.0, h - 5.0), (20.0, h - 5.0)), ((20.0, h - 5.0), (20.0, 5.0))]
+    {
+        assert!(has_line(block, a, b, "GOST-FRAME"), "{format}, landscape={landscape}: {a:?}–{b:?}");
+    }
+    let designation = attr(ins, "DESIGNATION_TOP");
+    assert_eq!(designation.rotation, if landscape { std::f64::consts::PI } else { std::f64::consts::FRAC_PI_2 });
+}
+
 #[test]
 fn a4_sheet_uses_exact_paper_units_in_an_imperial_model() {
     let mut s = session();
@@ -124,6 +144,32 @@ fn every_basic_format_has_exact_orientation_and_portrait_designation_placement()
 }
 
 #[test]
+fn tabulated_additional_sheets_keep_rounded_dimensions_through_dxf_and_undo_redo() {
+    // Table 2 rounds these dimensions to 1783 and 841, not multiplied 1782 and 840.
+    for (input, format, portrait) in [("А1 × 3", "A1x3", (841.0, 1783.0)), ("a4 х 4", "A4x4", (297.0, 841.0))] {
+        for landscape in [false, true] {
+            let mut s = session();
+            let before = cadcraft_io::write_dxf(s.doc().unwrap());
+            let undo = s.state().unwrap().undo.len();
+            let r = s.execute(CMD, &json!({"layout":"Additional","format":input,"landscape":landscape})).unwrap();
+            let (w, h) = if landscape { (portrait.1, portrait.0) } else { portrait };
+            assert_eq!((r["width"].as_f64().unwrap(), r["height"].as_f64().unwrap()), (w, h));
+            assert_additional_sheet(s.doc().unwrap(), "Additional", format, portrait, landscape);
+            assert_eq!(s.doc().unwrap().space(&Space::Model).unwrap().len(), 1);
+            assert_eq!(s.state().unwrap().undo.len(), undo + 1);
+            let after = cadcraft_io::write_dxf(s.doc().unwrap());
+            let reopened = cadcraft_io::read_dxf(after.as_bytes()).unwrap();
+            assert_additional_sheet(&reopened, "Additional", format, portrait, landscape);
+            assert_eq!(reopened.space(&Space::Model).unwrap().len(), 1);
+            s.undo().unwrap();
+            assert_eq!(cadcraft_io::write_dxf(s.doc().unwrap()), before);
+            s.redo().unwrap();
+            assert_eq!(cadcraft_io::write_dxf(s.doc().unwrap()), after);
+        }
+    }
+}
+
+#[test]
 fn sheet_attributes_are_editable_and_survive_dxf() {
     let mut s = session();
     let r = s
@@ -174,11 +220,18 @@ fn all_invalid_parameters_are_atomic_before_profile_installation() {
     for p in [
         json!(null),
         json!({"format": "A5"}),
+        json!({"format": "A1x5"}),
+        json!({"format": "A4x2"}),
+        json!({"format": "A4x10"}),
+        json!({"format": "A3x2.5"}),
         json!({"format": 4}),
         json!({"landscape": true}),
         json!({"landscape": "yes"}),
-        json!({"form": "2"}),
+        json!({"form": "2b"}),
         json!({"form": 1}),
+        json!({"form": "2", "automatic": true}),
+        json!({"form": "2", "fields": {"MATERIAL": "not in this form"}}),
+        json!({"form": "2", "fields": {"DESIGNATION_TOP": "graphical only"}}),
         json!({"layout": "Model"}),
         json!({"layout": "bad/name"}),
         json!({"layout": "Layout1"}),
@@ -243,4 +296,54 @@ fn text_that_cannot_fit_is_rejected_before_any_profile_or_sheet_mutation() {
     assert!(err.to_string().contains("does not fit"));
     assert!(Arc::ptr_eq(&before, &s.state().unwrap().doc));
     assert_eq!(s.state().unwrap().undo.len(), undo);
+}
+
+#[test]
+fn independent_text_first_sheet_uses_the_shared_exact_form_two_geometry() {
+    let mut s = session();
+    let fields = json!({"DESIGNATION":"АБВГ.001 ПЗ","TITLE":"Пояснительная записка","SHEETS":"3","DEVELOPER":"Иванов","VERSION":"2"});
+    let result = s.execute(CMD, &json!({"layout":"Text","form":"2","fields":fields})).unwrap();
+    assert_eq!(result["form"], "2");
+    assert_eq!((result["width"].as_f64(), result["height"].as_f64()), (Some(210.0), Some(297.0)));
+    let d = s.doc().unwrap();
+    let ins = insert(d, "Text");
+    let b = d.block(&ins.block).unwrap();
+    assert_eq!(b.description, "GOST R 2.104-2023 form 2, A4");
+    assert!(has_line(b, (20.0, 45.0), (205.0, 45.0), "GOST-FRAME"), "185 × 40 mm");
+    assert!(!has_line(b, (205.0, 60.0), (20.0, 60.0), "GOST-FRAME"));
+    for x in [37.0, 60.0, 75.0, 85.0] {
+        assert!(has_line(b, (x, 5.0), (x, 30.0), "GOST-FRAME"));
+    }
+    for y in [10.0, 15.0, 20.0, 25.0] {
+        assert!(has_line(b, (20.0, y), (85.0, y), "GOST-THIN"), "five 5-mm signature rows");
+    }
+    for x in [27.0, 37.0, 60.0, 75.0, 85.0] {
+        assert!(has_line(b, (x, 30.0), (x, 45.0), "GOST-FRAME"));
+    }
+    assert!(has_line(b, (195.0, 30.0), (195.0, 45.0), "GOST-FRAME"));
+    assert!(has_line(b, (195.0, 40.0), (205.0, 40.0), "GOST-THIN"));
+    assert_eq!(attr(ins, "TITLE").insert, Vec3::new(120.0, 17.5, 0.0));
+    assert_eq!(attr(ins, "SHEET").insert, Vec3::new(177.5, 22.5, 0.0));
+    assert_eq!(attr(ins, "SHEETS").insert, Vec3::new(195.0, 22.5, 0.0));
+    for tag in ["MATERIAL", "MASS", "SCALE", "TECH_CONTROL", "DESIGNATION_TOP", "REV3_DATE"] {
+        assert!(!ins.attribs.iter().any(|a| a.tag == tag), "{tag} is not a form 2 field");
+        assert!(!result["fields"].as_array().unwrap().iter().any(|t| t == tag));
+    }
+    assert!(ins.attribs.iter().any(|a| a.tag == "REV2_DATE"));
+    let values: BTreeMap<_, _> = fields.as_object().unwrap().iter().map(|(k, v)| (k.clone(), v.as_str().unwrap().to_string())).collect();
+    let normalized: Vec<_> = b
+        .entities
+        .iter()
+        .map(|e| {
+            let kind = match &e.kind {
+                EntityKind::AttDef(a) => EntityKind::Text(a.text.clone()),
+                kind => kind.clone(),
+            };
+            (e.common.clone(), kind)
+        })
+        .collect();
+    assert_eq!(normalized, text_document(d, &values, 1, 3).unwrap(), "specifications and independent sheets share all geometry");
+    let rendered = cadcraft_render::build(d, &Space::Paper("Text".into()), &cadcraft_render::Options::default());
+    assert!(!rendered.prims.is_empty());
+    assert!(cadcraft_io::pdf(d, &Space::Paper("Text".into()), &cadcraft_io::PdfOptions::default()).unwrap().starts_with(b"%PDF-"));
 }

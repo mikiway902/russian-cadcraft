@@ -13,8 +13,9 @@ pub(super) fn linear_text(meas: f64, d: &Dimension, st: &DimStyle, prefix: &str)
     let v = meas * st.linear_factor;
     let nf = NumFormat::from_style(st);
     let main = if st.limits {
-        let up = format_linear(v + st.tol_plus, &nf).1;
-        let lo = format_linear(v - st.tol_minus, &nf).1;
+        let lf = NumFormat { decimals: st.tol_decimals, zin: st.tol_zero_suppression, ..nf.clone() };
+        let up = format_linear(v + st.tol_plus, &lf).1;
+        let lo = format_linear(v - st.tol_minus, &lf).1;
         format!("{{\\H{};\\S{up}^{lo};}}", tol_height_code(st))
     } else {
         format!("{prefix}{}", format_linear(v, &nf).1)
@@ -24,18 +25,7 @@ pub(super) fn linear_text(meas: f64, d: &Dimension, st: &DimStyle, prefix: &str)
         let tf = NumFormat { decimals: st.tol_decimals, zin: st.tol_zero_suppression, round: 0.0, ..nf.clone() };
         // DIMPOST's suffix (what follows `<>`, or all of it) also goes on the tolerance values.
         let suffix = st.post.split_once("<>").map_or(st.post.as_str(), |(_, after)| after);
-        if (st.tol_plus - st.tol_minus).abs() < 1e-12 {
-            s += &format!("%%p{}{suffix}", format_linear(st.tol_plus, &tf).1);
-        } else {
-            let plus = format_linear(st.tol_plus, &tf).1 + suffix;
-            let minus = format_linear(st.tol_minus, &tf).1 + suffix;
-            let sign = |x: &str, pos: char| if x.trim_start_matches(['0', '.', ',']).is_empty() { x.to_string() } else { format!("{pos}{x}") };
-            let (plus, minus) =
-                (sign(&plus, '+'), if st.tol_minus < 0.0 { format!("+{}", minus.trim_start_matches('-')) } else { sign(&minus, '-') });
-            // DIMTOLJ: bottom / middle / top (MTEXT `\A`; middle is the default).
-            let tolj = if st.tol_just == 1 { String::new() } else { format!("\\A{};", st.tol_just.min(2)) };
-            s += &format!("{{\\H{};{tolj}\\S{plus}^{minus};}}", tol_height_code(st));
-        }
+        s += &tolerance_text(st, |value| format_linear(value, &tf).1, suffix);
     }
     if st.alt {
         // DIMALTU 6 and 7 are architectural and fractional without stacking, 8 is decimal.
@@ -50,6 +40,49 @@ pub(super) fn linear_text(meas: f64, d: &Dimension, st: &DimStyle, prefix: &str)
         s += &format!(" [{}]", post(&st.alt_post, &alt));
     }
     inspected(apply_override(&s, d), d)
+}
+
+fn tolerance_text(st: &DimStyle, format: impl Fn(f64) -> String, suffix: &str) -> String {
+    if st.suppress_zero_tolerances && st.tol_plus == 0.0 && st.tol_minus == 0.0 {
+        return String::new();
+    }
+    if (st.tol_plus - st.tol_minus).abs() < 1e-12 {
+        return format!("%%p{}{suffix}", format(st.tol_plus));
+    }
+    let signed = |value: f64| {
+        if st.suppress_zero_tolerances && value == 0.0 {
+            return String::new();
+        }
+        let text = format(value.abs());
+        let zero = text.chars().filter(|c| c.is_ascii_digit()).all(|c| c == '0');
+        if zero { text + suffix } else { format!("{}{text}{suffix}", if value < 0.0 { '-' } else { '+' }) }
+    };
+    let upper = signed(st.tol_plus);
+    let lower = signed(-st.tol_minus);
+    let tolj = if st.tol_just == 1 { String::new() } else { format!("\\A{};", st.tol_just.min(2)) };
+    format!("{{\\H{};{tolj}\\S{upper}^{lower};}}", tol_height_code(st))
+}
+
+/// Angular DIMTP/DIMTM values are degrees; DIMLFAC and DIMPOST apply only to lengths.
+pub(super) fn angular_text(sweep: f64, d: &Dimension, st: &DimStyle) -> String {
+    let format = |degrees: f64, decimals, zin| {
+        let text = crate::units::format_angle_with_separator(degrees.abs().to_radians(), st.angular_unit, decimals, zin, &st.decimal_separator);
+        if degrees < 0.0 { format!("-{text}") } else { text }
+    };
+    let degrees = sweep.to_degrees();
+    let azin = (st.angular_zero_suppression & 3) * 4;
+    let text = if st.limits {
+        let upper = format(degrees + st.tol_plus, st.tol_decimals, st.tol_zero_suppression);
+        let lower = format(degrees - st.tol_minus, st.tol_decimals, st.tol_zero_suppression);
+        format!("{{\\H{};\\S{upper}^{lower};}}", tol_height_code(st))
+    } else {
+        let mut text = format(degrees, st.angular_decimals, azin);
+        if st.tolerance {
+            text += &tolerance_text(st, |value| format(value, st.tol_decimals, st.tol_zero_suppression), "");
+        }
+        text
+    };
+    inspected(apply_override(&text, d), d)
 }
 
 /// DIMINSPECT: the label and the rate either side of the value, two spaces apart.

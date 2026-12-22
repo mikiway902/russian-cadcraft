@@ -1060,6 +1060,13 @@
 	GOST / ESKD	ГОСТ / ЕСКД
 	GOST Drawing Setup	Настройка чертежа по ГОСТ
 	GOST Drawing Sheet	Лист чертежа по ГОСТ
+	GOST Sheet Formats	Форматы листов по ГОСТ
+	Zone	Зона
+	Units	Единицы измерения
+	Report file	Файл отчёта
+	Export JSON report	Экспорт отчёта JSON
+	Export CSV / XLSX	Экспорт CSV / XLSX
+	Export uses saved specification rows. Apply edits before exporting.	Экспортируются сохранённые строки спецификации. Перед экспортом примените изменения.
 	GOST Drawing Check	Проверка оформления по ГОСТ
 	GOST Center Axes	Осевые линии по ГОСТ
 	GOST Cutting Plane	Обозначение секущей плоскости
@@ -1088,7 +1095,10 @@
 	Use 2 for a 1:2 model view; use 1 in paper space. Existing geometry is never rescaled.	Для вида модели 1:2 укажите 2, для пространства листа — 1. Существующая геометрия не масштабируется.
 	Apply GOST Profile	Применить профиль ГОСТ
 	Continuation sheet (form 2a)	Последующий лист (форма 2а)
-	First drawing sheet: form 1, 185 × 55 mm. Continuation: form 2a, 185 × 15 mm.	Первый лист: форма 1, 185 × 55 мм. Последующий: форма 2а, 185 × 15 мм.
+	Independent text-document sheets use form 2, 185 × 40 mm.	Для независимого первого листа текстового документа используется форма 2, 185 × 40 мм.
+	First drawing sheet: form 1, 185 × 55 mm	Первый лист чертежа: форма 1, 185 × 55 мм
+	First text-document sheet: form 2, 185 × 40 mm	Первый лист текстового документа: форма 2, 185 × 40 мм
+	Continuation sheet: form 2a, 185 × 15 mm	Последующий лист: форма 2а, 185 × 15 мм
 	Empty approval and signature fields remain empty. Edit block attributes for additional fields.	Незаполненные графы согласования и подписей остаются пустыми. Дополнительные графы доступны в атрибутах блока.
 	Create GOST Sheet	Создать лист по ГОСТ
 	Run GOST Check	Проверить оформление
@@ -1428,7 +1438,7 @@
 	Cutaway — retained geometry	Разрез — с геометрией за плоскостью
 	Detached cross-section — thick contour	Вынесенное сечение — основной контур
 	Imposed cross-section — thin contour	Наложенное сечение — тонкий контур
-	Cross-sections contain only the cutting-plane regions.	Сечение содержит только фигуру в секущей плоскости.
+	Cross-sections keep the full native contour when the plane contains a cavity's axis; hatching remains material-only.	Если секущая плоскость проходит через ось отверстия или углубления, восстанавливается полный native-контур; штрихуется только материал.
 	Imposed cross-sections do not erase the underlying view.	Наложенное сечение не прерывает контур исходного вида.
 	Detached cross-section created.	Вынесенное сечение создано.
 	Imposed cross-section created.	Наложенное сечение создано.
@@ -1446,3 +1456,426 @@
 	Imposed sections stay aligned with the source at the same scale and cannot move independently.	Наложенные сечения сохраняют совмещение с исходным видом в том же масштабе и не могут перемещаться независимо.
 	Detached sections and cutaways can move only along the source trace; moving the source carries the section.	Вынесенные сечения и разрезы можно перемещать только вдоль следа секущей плоскости на исходном виде; при перемещении исходного вида они следуют за ним.
 	Disable Projection link for free placement and orientation; cutting-plane notation remains source-bound.	Отключите проекционную связь для свободного размещения и ориентации; обозначение секущей плоскости останется связанным с исходным видом.
+	Date	Дата
+	Sheet	Лист
+	Change	Изменение
+	Additional approver role	Должность дополнительного согласующего
+	Export GOST Check Report	Экспорт отчёта проверки по ГОСТ
+	Export GOST Specification	Экспорт спецификации по ГОСТ
+	GOST Materials Catalog	Каталог материалов ГОСТ
+	Material property names must be unique.	Названия свойств материала не должны повторяться.
+	User-supplied materials only. Include units and provenance; no engineering constants or mass are calculated.	Материалы задаёт пользователь. Указывайте единицы и источник; свойства материала и масса не вычисляются.
+	New material	Новый материал
+	Stable material ID	Постоянный идентификатор материала
+	Material name	Название материала
+	Material designation	Обозначение материала
+	Material standard	Стандарт материала
+	Material source	Источник данных о материале
+	Explicit material properties (include units)	Свойства материала с единицами измерения
+	Remove property	Удалить свойство
+	Add property	Добавить свойство
+	Save material	Сохранить материал
+	Delete material	Удалить материал
+	Apply saved designation to sheet MATERIAL	Перенести сохранённое обозначение в графу «Материал»
+	Managed target: MATERIAL changes throughout the managed book; independent sheets are unchanged.	Управляемый лист: материал изменится во всей управляемой книге; независимые листы не изменятся.
+	Independent target: only this sheet changes; the managed book is unchanged.	Независимый лист: изменится только этот лист; управляемая книга не изменится.
+	Save edits before applying. Catalog edits or deletion never change previously applied text, quantities, mass or source data.	Перед применением сохраните изменения. Правка или удаление записи каталога не меняет уже перенесённый текст, количества, массу и исходные данные.
+	Apply material to sheet	Применить материал к листу
+	Reload materials	Перечитать каталог материалов
+	GOST Fastener	Стандартное изделие ГОСТ
+	GOST Local Treatment	Местная обработка по ГОСТ
+	GOST Sheets	ГОСТ: листы
+	GOST Annotations	ГОСТ: обозначения
+	GOST Documentation	ГОСТ: документация
+	Keyboard Shortcuts	Горячие клавиши
+	Press the keys	Нажмите сочетание клавиш
+	Needs Ctrl, Alt or a function key	Нужны Ctrl, Alt или функциональная клавиша
+	Replaces the shortcut of {commands}	Заменяет сочетание команд: {commands}
+	Back to CADCraft's shortcut	Вернуть исходное сочетание CADCraft
+	Reset to Defaults	Сбросить все назначения
+	A shortcut you give wins over CADCraft's own. Changes apply at once and are kept for next time.	Назначенные сочетания заменяют исходные. Изменения действуют сразу и сохраняются для следующего запуска.
+	Show in Tool Sets	Показывать в наборах инструментов
+	Show GOST Finding	Показать замечание нормоконтроля
+	Error	Ошибка
+	Warning	Предупреждение
+	Information	Информация
+	Complete or explicitly justify this unfilled primary title-block field for the document's type and approval workflow.	Заполните эту графу основной надписи либо явно обоснуйте её незаполнение с учётом вида документа и порядка согласования.
+	Checks stored nominal cap heights of ordinary TEXT and uniform-height MTEXT on fixed 1:1 millimetre paper layouts, including nested inserts. Model-space text and viewport contents have no inferred paper height; dimensions, tables and attributes are not inspected here. Font substitution, glyph geometry, spacing, distortion, visibility and final printed conformance require manual review. This is not GOST certification.	Проверяется сохранённая номинальная высота прописных букв обычного TEXT и MTEXT с единой высотой на миллиметровых листах с фиксированным масштабом 1:1, включая вложенные вставки. Бумажная высота модельного текста и содержимого видовых экранов не определяется; размеры, таблицы и атрибуты здесь не проверяются. Подмена шрифта, геометрия букв, интервалы, искажения, видимость и итоговая печать требуют ручной проверки. Это не подтверждение соответствия ГОСТ.
+	Drafting aid, not certification: planar native line/circle/arc/polyline centrelines and rendered dimension/extension strokes, excluding text and text marks. Spacing covers parallel visible linear/aligned dimension fragments. Model/layout spaces are independent; nested inserts, stored dimension blocks and viewport projections are not expanded. Model paper distances use effective dimension/annotation scale; layouts use paper units. Coordinates are limited to +/-1e9 drawing units in the XY plane at Z=0. Visibility, stroke width and occlusion are outside this check.	Средство проверки чертежа, не сертификация: проверяются плоские нативные линии, окружности, дуги, осевые линии полилиний и отображаемые штрихи размерных/выносных линий, без текста и текстовых знаков. Интервалы проверяются между параллельными видимыми фрагментами линейных и параллельных размеров. Модель и листы проверяются отдельно; вложенные вставки, сохранённые блоки размеров и проекции видовых экранов не разворачиваются. В модели бумажные расстояния учитывают эффективный масштаб размеров/аннотаций, на листах используются бумажные единицы. Координаты ограничены ±1e9 единицами в плоскости XY при Z=0. Видимость, толщина штриха и перекрытия здесь не проверяются.
+	A clean automatic result only matches the supported preset checks; it is NOT a finding of full GOST compliance.	Отсутствие автоматических замечаний означает только прохождение поддерживаемых проверок профиля, а НЕ полное соответствие ГОСТ.
+	3D Mouse Navigation	Навигация 3D-мышью
+	3D Mouse...	3D-мышь...
+	A drawing opened from a file keeps that file's format.	Чертёж, открытый из файла, сохраняет формат этого файла.
+	A variable name starts with a letter and has only letters, digits and _	Имя переменной начинается с буквы и содержит только буквы, цифры и _
+	Add Current Scale	Добавить текущий масштаб
+	Add/Delete Scales...	Добавить/удалить масштабы...
+	Add: Pick points	Добавить: указать точки
+	Add: Select objects	Добавить: выбрать объекты
+	Additional angles	Дополнительные углы
+	Add…	Добавить…
+	Alias	Псевдоним
+	Alias file: {file}	Файл псевдонимов: {file}
+	Aliases are saved in your CADCraft profile and survive restarts.	Псевдонимы сохраняются в профиле CADCraft и доступны после перезапуска.
+	Align Multileaders	Выровнять мультивыноски
+	All Annotation Objects	Все аннотативные объекты
+	All Scales	Все масштабы
+	An array that would create more objects than this is refused.	Массив, создающий больше указанного числа объектов, не допускается.
+	Analyze Usage	Анализ использования
+	Annotative Object Scale	Аннотативный масштаб объекта
+	Annotative Update	Обновить аннотативные объекты
+	Associative	Ассоциативная
+	Attach DWG...	Присоединить DWG...
+	Automatic save every	Автосохранение каждые
+	Automatic save file location	Каталог файлов автосохранения
+	Backup copy	Резервная копия
+	Bind	Внедрить
+	Bind...	Внедрить...
+	Block to create or edit	Блок для создания или редактирования
+	Bottom left	Снизу слева
+	Bottom right	Снизу справа
+	Boundaries	Границы
+	Boundaries picked: {n}	Выбрано границ: {n}
+	Break-line Symbol	Линия обрыва
+	Bring Above Objects	Поместить над объектами
+	Bring Annotations to Front	Аннотации на передний план
+	Bulleted list	Маркированный список
+	CADCraft keeps these preferences, object snap modes and drafting toggles for your user account and restores them when it starts.	CADCraft сохраняет эти настройки, режимы объектной привязки и переключатели черчения для вашей учётной записи и восстанавливает их при запуске.
+	Calibrate 3D Mouse	Калибровать 3D-мышь
+	Centered	По центру
+	Change Properties	Изменить свойства
+	Changed: {n}	Изменено: {n}
+	Changes apply at once and are kept for next time.	Изменения действуют сразу и сохраняются для следующего запуска.
+	Choose the command the alias starts.	Выберите команду, запускаемую псевдонимом.
+	Clear Command History	Очистить историю команд
+	Clear History	Очистить историю
+	Clear Recent Files	Очистить список последних файлов
+	Click the ruler to add a tab stop, right-click to remove one	Щёлкните по линейке для добавления позиции табуляции; правый щелчок удаляет её
+	Click to set new origin	Щёлкните для задания нового начала
+	Clip	Подрезать
+	Clip Viewport	Подрезать видовой экран
+	Clip Xref	Подрезать внешнюю ссылку
+	Close Array Editing	Завершить редактирование массива
+	Close Block Editor	Закрыть редактор блоков
+	Close Comparison	Закрыть сравнение
+	Collapse Palettes	Свернуть панели
+	Collect	Собрать
+	Collect Multileaders	Собрать мультивыноски
+	Color 1	Цвет 1
+	Color 2	Цвет 2
+	Command	Команда
+	Command Aliases	Псевдонимы команд
+	Command Mode	Режим выполнения команды
+	Command line history	История командной строки
+	Compare Drawings...	Сравнить чертежи...
+	Convert	Преобразовать
+	Convert Text to Mtext	Преобразовать текст в многострочный
+	Copy as JSON	Копировать как JSON
+	Count List	Список подсчёта
+	Count Table	Таблица подсчёта
+	Create backup copy with each save	Создавать резервную копию при каждом сохранении
+	Create separate hatches	Создавать отдельные штриховки
+	Crosshair size	Размер перекрестия
+	Crossing selection color:	Цвет секущей рамки:
+	Current Scale Only	Только текущий масштаб
+	Curved	Криволинейная
+	Customize	Настройка
+	DView	Динамический вид
+	DWG Reference...	Ссылка на DWG...
+	Data Extraction...	Извлечение данных...
+	Data Link...	Связь с данными...
+	Default Mode	Обычный режим
+	Default Save Version	Версия сохранения по умолчанию
+	Default save version	Версия сохранения по умолчанию
+	Default to boundary extents	По умолчанию использовать габариты границы
+	Define each corner of the selection window with a separate click.	Задавайте каждый угол рамки выбора отдельным щелчком.
+	Degrees of Freedom	Степени свободы
+	Degrees of freedom: {n}	Степеней свободы: {n}
+	Delete Current Scale	Удалить текущий масштаб
+	Detach	Отсоединить
+	Dimension Break	Разрыв размерной линии
+	Dimension Edit	Редактировать размер
+	Dimension Objects Only	Только размерные объекты
+	Discard	Отменить изменения
+	Drag Dynamic Grip	Переместить динамическую ручку
+	Drawing Recovery Manager...	Диспетчер восстановления чертежей...
+	Drawings with no file yet are saved in the default version. 0 minutes turns automatic save off.	Новые чертежи сохраняются в версии по умолчанию. Значение 0 минут отключает автосохранение.
+	Dynamic	Динамический
+	Dynamic Block Data	Данные динамического блока
+	Dynamic Block Grips	Ручки динамического блока
+	Dynamic Block Reference	Вхождение динамического блока
+	ENTER	ВВОД
+	Edit Array	Редактировать массив
+	Edit Block Definition	Редактировать определение блока
+	Edit Command Aliases (PGP)...	Редактировать псевдонимы команд (PGP)...
+	Edit Mode	Режим редактирования
+	Edit Multileader	Редактировать мультивыноску
+	Edit Table Cell	Редактировать ячейку таблицы
+	Edit…	Редактировать…
+	End Object Isolation	Завершить изоляцию объектов
+	Evaluate	Вычислить
+	Evaluate LISP	Вычислить LISP
+	Exclude:	Исключить:
+	Explode Attributes to Text	Преобразовать атрибуты в текст
+	Export Comparison	Экспорт сравнения
+	Export Table	Экспорт таблицы
+	External Reference	Внешняя ссылка
+	External References	Внешние ссылки
+	Font	Шрифт
+	Get from the Drawing	Получить из чертежа
+	Grid snap	Шаговая привязка
+	Grip Edit	Редактирование ручками
+	Grip Option	Параметр ручки
+	Grip size	Размер ручек
+	Grips	Ручки
+	Group Options	Параметры групп
+	Group Selection	Выбор групп
+	Groups	Группы
+	Hatch Patterns	Образцы штриховки
+	Hatch Pick	Выбор штриховки
+	Hatch and Gradient	Штриховка и градиент
+	Hatch origin	Начало штриховки
+	Hatches	Штриховки
+	Hemispherical	Полусферическая
+	Hide Objects	Скрыть объекты
+	History	История
+	Hold Shift to add to the selection	Удерживайте Shift для добавления к выбору
+	Ignore	Пропустить
+	Imperial (inches)	Дюймовые
+	Implied Loops	Неявные контуры
+	Import and replace	Импортировать с заменой
+	Import: there is no file dialog here; run ALIASEDIT with the file's contents using its text parameter.	Импорт: диалог выбора файла здесь недоступен; вызовите ALIASEDIT, передав содержимое файла параметром text.
+	Importing a file replaces your {n} aliases, and any changes not applied yet.	Импорт файла заменяет ваши псевдонимы ({n}) и ещё не применённые изменения.
+	Import…	Импорт…
+	Indicate selection area	Показывать область выбора
+	Infer Constraints	Автоматически создавать зависимости
+	Insert Table Formula	Вставить формулу таблицы
+	Insert tab	Вставить табуляцию
+	Inspect Associative View	Свойства ассоциативного вида
+	Inspect GOST Position	Свойства позиции ГОСТ
+	Inspect GOST Specification	Свойства спецификации ГОСТ
+	Inspection	Контроль
+	Interface language	Язык интерфейса
+	Interface scale	Масштаб интерфейса
+	Interface theme	Тема интерфейса
+	Inverted	Обратная
+	Island	Островок
+	Island detection	Обнаружение островков
+	Isolate Objects	Изолировать объекты
+	Isometric Plane	Плоскость изометрии
+	Isometric snap	Изометрическая привязка
+	Italic	Курсив
+	Jogged	С изломом
+	Jogged Linear	Линейный с изломом
+	Justify	Выравнивание
+	Keep my aliases	Сохранить мои псевдонимы
+	Keep the system cursor visible over the drawing area	Показывать системный курсор над областью чертежа
+	Keyboard Shortcuts...	Горячие клавиши...
+	Largest array	Предельный размер массива
+	Layout paper	Бумага листа
+	Leaders Only	Только выноски
+	Load Application...	Загрузить приложение...
+	Lock viewport	Заблокировать видовой экран
+	Longer click duration:	Длительность долгого нажатия:
+	Make it a block of this drawing, keeping its layer names	Создать блок этого чертежа, сохранив имена слоёв
+	Make it a block of this drawing; its layers become NAME$0$LAYER	Создать блок этого чертежа; его слои получат имена NAME$0$LAYER
+	Metric (millimetres)	Метрические (миллиметры)
+	Model background	Фон модели
+	More than {n} aliases.	Более {n} псевдонимов.
+	More toolbar commands	Другие команды панели
+	Move/Copy/Rotate	Переместить/копировать/повернуть
+	Multiline Style...	Стиль мультилинии...
+	Multiline text	Многострочный текст
+	Multiline...	Мультилиния...
+	Multiple Insert	Множественная вставка
+	Named Views...	Именованные виды...
+	New and the first drawing at startup use these units unless a default template is set (QNEWTEMPLATE).	Новые чертежи, включая первый при запуске, используют эти единицы, если не задан шаблон по умолчанию (QNEWTEMPLATE).
+	New block	Новый блок
+	New from Template...	Создать по шаблону...
+	Next Change	Следующее изменение
+	No alias file loaded. REINIT replaces these aliases with a file's.	Файл псевдонимов не загружен. REINIT заменяет эти псевдонимы данными файла.
+	No external references are attached.	Внешние ссылки не присоединены.
+	No objects selected and no command running:	Нет выбранных объектов и выполняемой команды:
+	Numbered list	Нумерованный список
+	Object Snap Tracking Settings	Настройки отслеживания объектной привязки
+	Object grouping	Группирование объектов
+	Object selection limit for display of grips	Предельное число выбранных объектов для показа ручек
+	Object snap aperture	Зона захвата объектной привязки
+	Object snap marker size	Размер маркера объектной привязки
+	Objects on locked layers	Объекты на заблокированных слоях
+	Objects selected and no command running:	Есть выбранные объекты, команда не выполняется:
+	Oblique	Наклонный
+	Only in this drawing: {n}	Только в этом чертеже: {n}
+	Only in {name}: {n}	Только в {name}: {n}
+	Open	Открыть
+	Open Recent	Последние файлы
+	Open Xref	Открыть внешнюю ссылку
+	Open in Block Editor	Открыть в редакторе блоков
+	Options...	Настройки...
+	Origin: {x}, {y}	Начало: {x}, {y}
+	Outer	Внешний
+	Over-constrained	Избыточные зависимости
+	Overlay	Наложение
+	Overline	Надчёркивание
+	Paste to Command Line	Вставить в командную строку
+	Pickbox size	Размер прицела выбора
+	Plot Window	Рамка печати
+	Plotter Manager	Диспетчер плоттеров
+	Plotter Manager...	Диспетчер плоттеров...
+	Polar angle measurement	Отсчёт полярных углов
+	Polar distance	Полярное расстояние
+	PolarSnap	Полярная привязка
+	Polygonal Viewport	Многоугольный видовой экран
+	Preview	Предварительный просмотр
+	Previous Change	Предыдущее изменение
+	QuickCalc Pick	Выбор для калькулятора
+	Raster Image Reference...	Ссылка на растровое изображение...
+	Raster Images	Растровые изображения
+	Recalculate Table Formulas	Пересчитать формулы таблицы
+	Rectangular snap	Прямоугольная привязка
+	Reference Manager	Диспетчер ссылок
+	Reference Name	Имя ссылки
+	References: {n}	Ссылок: {n}
+	Reinitialize	Переинициализировать
+	Relative to last segment	Относительно последнего сегмента
+	Reload	Перезагрузить
+	Reload All	Перезагрузить всё
+	Reorder GOST Sheet	Изменить порядок листов ГОСТ
+	Repeat last command	Повторить последнюю команду
+	Reset keeps the interface language.	Сброс сохраняет язык интерфейса.
+	Right-Click Customization	Настройка правой кнопки мыши
+	Right-Click Customization...	Настройка правой кнопки мыши...
+	Run ALIASEDIT with the file's contents using its text parameter.	Вызовите ALIASEDIT, передав содержимое файла параметром text.
+	Run Script...	Выполнить сценарий...
+	Save Block	Сохранить блок
+	Save Block As	Сохранить блок как
+	Save Layout as Template	Сохранить лист как шаблон
+	Save alias	Сохранить псевдоним
+	Save changes to block "{name}"?	Сохранить изменения блока «{name}»?
+	Save new drawings as	Сохранять новые чертежи в формате
+	Saved Path	Сохранённый путь
+	Scale List...	Список масштабов...
+	Screen magnifiers, screen readers and recorders follow the system cursor.	Экранные лупы, программы чтения с экрана и записи следуют за системным курсором.
+	Select Similar	Выбрать подобные
+	Select boundaries to remove	Выберите удаляемые границы
+	Select objects first, then choose a command	Сначала выберите объекты, затем команду
+	Select using two clicks only	Выбор только двумя щелчками
+	Selection Area Effect	Эффект области выбора
+	Selection Preview Filter	Фильтр предварительного выбора
+	Selection area opacity:	Непрозрачность области выбора:
+	Selection effect color	Цвет эффекта выбора
+	Selection modes	Режимы выбора
+	Selection preview	Предварительный выбор
+	Send Hatches to Back	Штриховки на задний план
+	Send Under Objects	Поместить под объектами
+	Set Current Viewport	Сделать видовой экран текущим
+	Set Dynamic Property	Задать динамическое свойство
+	Set Table Cell Style	Задать стиль ячейки таблицы
+	Shape	Форма
+	Shortcut Menu	Контекстное меню
+	Shortcut Menu: always enabled	Контекстное меню: всегда включено
+	Shortcut Menu: enabled when command options are present	Контекстное меню: при наличии параметров команды
+	Show Annotative Objects	Показывать аннотативные объекты
+	Show Quick Properties for selected objects	Показывать быстрые свойства выбранных объектов
+	Show and hide the tools of this category	Показать или скрыть инструменты этой категории
+	Show command prompting near the crosshairs	Показывать подсказки команды возле перекрестия
+	Show grips	Показывать ручки
+	Snap type	Тип привязки
+	Snap, grid, polar tracking and Dynamic Input:	Привязка, сетка, полярное отслеживание и динамический ввод:
+	Solid Editing	Редактирование тел
+	Specified origin	Заданное начало
+	Spherical	Сферическая
+	Synchronize Multiple-scale Positions	Синхронизировать положения для разных масштабов
+	Table Breaks	Разбиение таблицы
+	Table Cell Style	Стиль ячейки таблицы
+	Tables	Таблицы
+	Text Objects Only	Только текстовые объекты
+	Text color	Цвет текста
+	The aperture is how near the cursor must come to a point for an object snap to find it.	Зона захвата задаёт расстояние от курсора до точки, на котором срабатывает объектная привязка.
+	Time-sensitive right-click: a quick click is Enter, holding opens the menu	Правая кнопка с учётом длительности: короткий щелчок — Ввод, удержание открывает меню
+	To	До
+	Tolerance...	Геометрический допуск...
+	Top left	Сверху слева
+	Top right	Сверху справа
+	Track orthogonally only	Отслеживать только ортогонально
+	Track using all polar angle settings	Отслеживать по всем заданным полярным углам
+	Turn on time-sensitive right-click	Учитывать длительность нажатия правой кнопки
+	Turned off, a right-click while a command runs does what Right-Click Customization sets for Command mode.	Если отключено, правая кнопка во время команды действует согласно настройке режима выполнения команды.
+	Type an alias name.	Введите имя псевдонима.
+	Underline	Подчёркивание
+	Units Conversion	Преобразование единиц
+	Units of new drawings	Единицы новых чертежей
+	Unload	Выгрузить
+	Unlock viewport	Разблокировать видовой экран
+	Unsaved changes	Несохранённые изменения
+	Update Data Links	Обновить связи с данными
+	Use current origin	Использовать текущее начало
+	Variables	Переменные
+	Version 2000	Версия 2000
+	Version 2004	Версия 2004
+	Version 2007	Версия 2007
+	Version 2010	Версия 2010
+	Version 2013	Версия 2013
+	Version 2018	Версия 2018
+	Viewport is locked	Видовой экран заблокирован
+	Viewport scale	Масштаб видового экрана
+	Visual Effect Settings	Настройки визуальных эффектов
+	Visual Effect Settings...	Настройки визуальных эффектов...
+	When a command is active	Во время выполнения команды
+	When no command is active	Когда команда не выполняется
+	While a command runs, a quick click is Enter and a longer click opens the shortcut menu.	Во время команды короткий щелчок означает Ввод, а длительное нажатие открывает контекстное меню.
+	While a command runs:	Во время выполнения команды:
+	Window selection color:	Цвет обычной рамки выбора:
+	Xref	Внешняя ссылка
+	Xref Clip Frame	Рамка подрезки внешней ссылки
+	Xrefs	Внешние ссылки
+	Zoom Dynamic	Динамическое масштабирование
+	Zoom Realtime	Масштабирование в реальном времени
+	built-in	встроенный
+	milliseconds	миллисекунд
+	min	мин
+	objects	объектов
+	overrides built-in	заменяет встроенный
+	{alias} is already defined; select it and use Edit.	Псевдоним {alias} уже задан; выберите его и нажмите «Редактировать».
+	{command} is an unknown command.	Неизвестная команда: {command}.
+	{n} more warnings; see the command line.	Ещё предупреждений: {n}; см. командную строку.
+	Display	Отображение
+	Open and Save	Открытие и сохранение
+	Selection	Выбор
+	User Preferences	Пользовательские настройки
+	Profiles	Профили
+	Not verified	Не проверено
+	Bundled OpenGost Type B (SIL OFL 1.1), designed for GOST 2.304-81. Verify printed document sizes and special symbols; this is not certification of the document.	Встроенный OpenGost Type B (SIL OFL 1.1) разработан для ГОСТ 2.304-81. Проверьте размеры текста и специальные символы в напечатанном документе; это не подтверждение соответствия документа.
+	Verify sufficient/nonredundant dimensions, tolerances, fits, datum choices, actual measured geometry and dimension placement (including first-line clearance and actual >=7 mm parallel-line spacing). Review any justified deviations from preset sizes.	Проверьте достаточность размеров без избыточности, допуски, посадки, выбор баз, фактическую геометрию и размещение размеров, включая отступ первой размерной линии и фактический интервал не менее 7 мм между параллельными размерными линиями. Проверьте обоснованность отклонений от настроенных значений.
+	Verify projections, sections, cuts, view labels and consistency with the current 3D model. This check neither generates nor proves associative 3D drawing views.	Проверьте проекции, сечения, разрезы, обозначения видов и соответствие текущей 3D-модели. Эта проверка не создаёт и не подтверждает ассоциативные виды 3D-модели.
+	Verify approvals, electronic signatures and document-control workflow; drawn names/date fields are not electronic signoff.	Проверьте согласование, электронные подписи и порядок управления документацией; начерченные фамилии и даты не являются электронными подписями.
+	Verify GOST R 2.104-2023 title-block fields and sheet/form selection, GOST R 2.109-2023 document requirements, paper scale, printed widths/dash lengths, font substitution, plot-style/viewport overrides and all non-dimension annotation geometry.	Проверьте графы основной надписи и выбор листа/формы по ГОСТ Р 2.104-2023, требования к документу по ГОСТ Р 2.109-2023, масштаб на бумаге, напечатанные толщины линий и длины штрихов, замену шрифта, переопределения стилей печати/видовых экранов и геометрию всех неразмерных обозначений.
+	Errors: {errors}; warnings: {warnings}	Ошибок: {errors}; предупреждений: {warnings}
+	Inspection is incomplete: analysis or report limits were reached. Review the unchecked geometry manually.	Проверка неполная: достигнуты ограничения анализа или отчёта. Проверьте неохваченную геометрию вручную.
+	The drawing changed after this report. Run the check again before navigating to findings; JSON export always runs a fresh check.	После формирования отчёта чертёж изменился. Повторите проверку перед переходом к замечаниям; экспорт JSON всегда выполняет новую проверку.
+	Manual 2D indication only. Enter treatment properties explicitly and draw area boundaries yourself; no surfaces or properties are inferred.	Только ручное 2D-обозначение. Задайте свойства после обработки и начертите границы участка самостоятельно; поверхности и свойства не определяются автоматически.
+	Treatment properties (explicit text)	Свойства после обработки (заданный текст)
+	Leader offset from shelf junction (paper mm)	Смещение выноски от полки (мм на бумаге)
+	Shelf junction	Точка соединения с полкой
+	Use cursor position	Использовать положение курсора
+	Simplified paired 2D views only. Enter actual dimensions; no catalogue sizes or manufacturing conformity are implied.	Только упрощённые парные 2D-изображения. Задайте реальные размеры; размеры из каталога и пригодность для изготовления не подразумеваются.
+	Bolt	Болт
+	Nut	Гайка
+	Washer	Шайба
+	Bearing	Подшипник
+	Shank diameter	Диаметр стержня
+	Length under head	Длина под головкой
+	Head across flats	Размер головки под ключ
+	Head height	Высота головки
+	Threaded length	Длина резьбы
+	External thread root diameter	Внутренний диаметр наружной резьбы
+	Across flats	Размер под ключ
+	Fastener thickness	Толщина изделия
+	Internal thread minor diameter	Внутренний диаметр внутренней резьбы
+	Internal thread major diameter	Наружный диаметр внутренней резьбы
+	Outer diameter	Наружный диаметр
+	Inner diameter	Внутренний диаметр
+	Bearing width	Ширина подшипника
+	Drawing scale factor	Масштаб изображения
+	Editing preserves the existing INSERT placement, scale and rotation. Use native transform tools to move it.	Правка сохраняет положение, масштаб и поворот существующей вставки. Для перемещения используйте обычные команды преобразования.
+	Bearing crosses indicate a generic bearing, not its internal construction.	Перекрестия обозначают подшипник в общем виде, а не его внутреннее устройство.
+	Handle	Идентификатор

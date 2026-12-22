@@ -20,6 +20,7 @@ use std::{
 mod clipboard;
 pub mod dimensions;
 pub mod projections;
+mod section_contours;
 mod section_notation;
 mod section_projection;
 pub mod sections;
@@ -608,7 +609,23 @@ fn install_view_options(
         || q.open_bodies > 0
         || !projection.unsupported.is_empty()
         || projection.entities.iter().any(|e| (e.visibility == Visibility::Uncertain && !e.covered) || !matches!(e.accuracy, Accuracy::Analytic));
-    if incomplete && !opts.accept {
+    if q.analytic_complete
+        && (q.unsupported_faces > 0
+            || q.uncertain_pieces > 0
+            || q.bounded_pieces > 0
+            || q.sampled_pieces > 0
+            || q.unsupported_trims > 0
+            || q.import_issues > 0
+            || q.open_bodies > 0)
+    {
+        return Err(err("analytic projection quality contradicts its raw counters"));
+    }
+    let presentation = section_overlay.as_ref().map(|overlay| overlay.presentation);
+    let uses_projection = presentation.is_none_or(sections::Presentation::draws_projection);
+    if !uses_projection && (q.import_issues > 0 || q.open_bodies > 0) {
+        return Err(err("exact cross-section requires an intact imported closed source"));
+    }
+    if incomplete && uses_projection && !opts.accept {
         return Err(err("incomplete or uncertain exact projection; explicit accept_incomplete:true and manual engineering review required"));
     }
     let overlay_count = section_overlay.as_ref().map_or(0, |overlay| overlay.entities.len());
@@ -632,7 +649,6 @@ fn install_view_options(
     {
         return Err(err("projection basis differs from requested sight direction/up"));
     }
-    let presentation = section_overlay.as_ref().map(|overlay| overlay.presentation);
     let mut kinds = section_overlay.as_mut().map_or_else(Vec::new, |overlay| std::mem::take(&mut overlay.entities));
     for e in projection.entities {
         let line = projection.lines.get(e.line_index).ok_or_else(|| err("projection line provenance missing"))?;
@@ -679,8 +695,10 @@ fn install_view_options(
     if kinds.is_empty() {
         return Err(err("projection has no requested uncovered native curves"));
     }
-    let mut warnings = if incomplete {
+    let mut warnings = if incomplete && uses_projection {
         vec!["INCOMPLETE OR UNCERTAIN MODEL VIEW: manual engineering review required; red dashed curves are uncertain/approximated".into()]
+    } else if incomplete {
+        vec!["Raw retained-body HLR is incomplete but is not drawn in this cross-section. Material hatch and restored contours use separately validated native section geometry; raw HLR quality and provenance remain unchanged.".into()]
     } else {
         Vec::new()
     };
@@ -688,9 +706,9 @@ fn install_view_options(
         warnings.push(format!("{covered_uncertain} raw uncertain pieces coincide with known visible pieces and were omitted under the upstream coverage contract; the raw quality report and provenance remain unchanged"));
     }
     if section_overlay.as_ref().is_some_and(|overlay| overlay.audit.get("notation").is_some()) {
-        warnings.push("Source-bound cutting-plane notation uses the non-symmetric convention; verify symmetry and the axial hole/recess convention (GOST 2.305-2008 7.3-7.9). Exact section geometry is frozen; automatic 3D source rebuild is not implemented.".into());
+        warnings.push("Source-bound section notation is frozen. Native symmetry is checked when eligible; review the reported native curve tolerance and GOST 2.305-2008 section conventions. Automatic 3D source rebuild is not implemented.".into());
     } else if presentation.is_some_and(|mode| !mode.draws_projection()) {
-        warnings.push("Geometric cross-section: add cutting-plane marks or symmetry axes and check the axial hole/recess convention (GOST 2.305-2008 7.3-7.9); automatic source rebuild is not implemented.".into());
+        warnings.push("Geometric cross-section: add cutting-plane marks or symmetry axes and review the reported native curve tolerance (GOST 2.305-2008 7.3-7.10); automatic source rebuild is not implemented.".into());
     }
     let mut provenance = json!({"lines":projection.lines,"unsupported":projection.unsupported,"prepare_reports":projection.prepare_reports,
         "drawing_stats":projection.drawing_stats,"source_mapping":projection.source_mapping,"visibility_contract":projection.visibility_contract});
@@ -723,7 +741,7 @@ fn install_view_options(
         }
         let mut block = Block::new(&name);
         block.units = 4;
-        block.description = if incomplete {
+        block.description = if incomplete && uses_projection {
             "INCOMPLETE exact-source model view; manual engineering review required"
         } else if let Some(presentation) = presentation {
             presentation.representation()
