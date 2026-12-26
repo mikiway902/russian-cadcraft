@@ -57,6 +57,10 @@ struct Fields {
     name: String,
     #[serde(default)]
     material: String,
+    #[serde(default)]
+    format: String,
+    #[serde(default)]
+    zone: String,
 }
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -64,7 +68,9 @@ struct Manual {
     id: String,
     #[serde(flatten)]
     fields: Fields,
-    quantity: u32,
+    quantity: Value,
+    #[serde(default)]
+    unit: String,
     #[serde(default)]
     note: String,
 }
@@ -108,7 +114,8 @@ struct Position {
 struct Row {
     id: String,
     fields: Fields,
-    quantity: u32,
+    quantity: Value,
+    unit: String,
     position: Option<u32>,
     sources: Vec<Handle>,
     note: String,
@@ -116,9 +123,10 @@ struct Row {
 
 pub(super) fn specs() -> Vec<CommandSpec> {
     vec![
-        CommandSpec::new(CMD, "GOST Specification", create).menu(&["Format","GOST","GOST Specification"]).params("{layout:string,sources?:[hex handle],manual?:[{id,section,designation,name,material?,quantity,note?}],fields?:{title-block tag:string}}; A4 forms 1/1a, title forms 2/2a; source INSERT attributes DESIGNATION,NAME,SECTION,MATERIAL"),
+        CommandSpec::new(CMD, "GOST Specification", create).menu(&["Format","GOST","GOST Specification"]).params("{layout:string,sources?:[hex handle],manual?:[{id,section,designation,name,material?,format?,zone?,quantity:number|\"Техн.\",unit?:string,note?}],fields?:{title-block tag:string}}; fractional quantity/unit and Техн. only for Materials; A4 forms 1/1a, title forms 2/2a; source INSERT attributes DESIGNATION,NAME,SECTION,MATERIAL"),
         CommandSpec::new("gost.specification.edit", "Edit GOST Specification", edit).menu(&["Format","GOST","Edit GOST Specification"]).params("{handle,sources?:[hex handle] (replace links),manual?:[manual row] (replace manual rows),fields?:{title-block tag:string}}"),
         CommandSpec::new("gost.specification.inspect", "Inspect GOST Specification", inspect).params("{handle} → {rows,findings,pages,record,sections}").noundo(),
+        CommandSpec::new("gost.specification.export", "Export GOST Specification", export).params("{handle,path:.csv|.xlsx} -> authoritative unwrapped rows; CSV UTF-8 semicolon; XLSX literal text cells; findings returned separately").noundo(),
         CommandSpec::new("gost.position", "GOST Position", position).menu(&["Format","GOST","GOST Position"]).params("{specification:hex,target:source INSERT hex,at:[x,y],height?:5,shelf?:12}; number above horizontal shelf, associative leader"),
         CommandSpec::new("gost.position.edit", "Edit GOST Position", edit_position).menu(&["Format","GOST","Edit GOST Position"]).params("{handle,target?:hex,at?:[x,y],height?:5,shelf?:12}"),
         CommandSpec::new("gost.position.inspect","Inspect GOST Position",inspect_position).params("{handle}").noundo(),
@@ -155,6 +163,8 @@ fn validate_fields(f: &Fields) -> Result<()> {
     bounded_text(&f.designation, 40)?;
     bounded_text(&f.name, 80)?;
     bounded_text(&f.material, 40)?;
+    bounded_text(&f.format, 16)?;
+    bounded_text(&f.zone, 16)?;
     if f.name.trim().is_empty() {
         return Err(err("part name is required"));
     }
@@ -205,6 +215,8 @@ fn source_fields(d: &Drawing, e: &Entity) -> Result<Fields> {
         name: get("NAME")?,
         section: get("SECTION")?,
         material: values.get("MATERIAL").cloned().unwrap_or_default(),
+        format: String::new(),
+        zone: String::new(),
     };
     validate_fields(&fields)?;
     Ok(fields)
@@ -219,7 +231,7 @@ fn manual(p: &Value) -> Result<Vec<Manual>> {
     let mut ids = BTreeSet::new();
     for v in a {
         // Validate the flattened input explicitly: serde flatten and deny_unknown_fields conflict.
-        keys(v, &["id", "section", "designation", "name", "material", "quantity", "note"])?;
+        keys(v, &["id", "section", "designation", "name", "material", "format", "zone", "quantity", "unit", "note"])?;
         let row: Manual = serde_json::from_value(v.clone()).map_err(|e| err(e.to_string()))?;
         validate_manual(&row)?;
         if !ids.insert(row.id.clone()) {
@@ -233,8 +245,12 @@ fn validate_manual(r: &Manual) -> Result<()> {
     bounded_text(&r.id, 40)?;
     bounded_text(&r.note, 60)?;
     validate_fields(&r.fields)?;
-    if r.id.is_empty() || r.quantity == 0 || r.quantity > 999_999 {
-        return Err(err("manual ID and quantity 1..999999 required"));
+    bounded_text(&r.unit, 12)?;
+    let material = r.fields.section == "Материалы";
+    let numeric = r.quantity.as_f64().is_some_and(|n| n.is_finite() && n > 0.0 && n <= 999_999.0 && (material || n.fract() == 0.0));
+    let technician = material && r.quantity.as_str() == Some("Техн.") && r.unit.is_empty();
+    if r.id.is_empty() || (!numeric && !technician) || (!material && !r.unit.is_empty()) {
+        return Err(err("quantity must be positive (integer outside Materials), at most 999999; Materials also allows Техн. without unit"));
     }
     Ok(())
 }
@@ -347,7 +363,8 @@ fn rows(d: &Drawing, r: &Record) -> Result<(Vec<Row>, Vec<String>)> {
             out.push(Row {
                 id: id.clone(),
                 fields: f.clone(),
-                quantity: handles.len() as u32,
+                quantity: json!(handles.len()),
+                unit: String::new(),
                 position: None,
                 sources: handles.clone(),
                 note: String::new(),
@@ -360,7 +377,13 @@ fn rows(d: &Drawing, r: &Record) -> Result<(Vec<Row>, Vec<String>)> {
                 l.sources.iter().map(|h| h.hex()).collect::<Vec<_>>().join(",")
             ));
             out.push(Row {
-                id: l.id.clone(), fields: l.last.clone(), quantity: 0, position: None, sources: Vec::new(), note: "НЕ РАЗРЕШЕНО".into()
+                id: l.id.clone(),
+                fields: l.last.clone(),
+                quantity: json!(0),
+                unit: String::new(),
+                position: None,
+                sources: Vec::new(),
+                note: "НЕ РАЗРЕШЕНО".into(),
             });
         }
     }
@@ -368,7 +391,8 @@ fn rows(d: &Drawing, r: &Record) -> Result<(Vec<Row>, Vec<String>)> {
         out.push(Row {
             id: format!("manual:{}", m.id),
             fields: m.fields.clone(),
-            quantity: m.quantity,
+            quantity: m.quantity.clone(),
+            unit: m.unit.clone(),
             position: None,
             sources: Vec::new(),
             note: m.note.clone(),
@@ -390,7 +414,7 @@ fn rows(d: &Drawing, r: &Record) -> Result<(Vec<Row>, Vec<String>)> {
     });
     let mut number = 0u32;
     for row in &mut out {
-        if row.quantity > 0 && row.fields.section != SECTIONS[0] {
+        if row.quantity.as_f64() != Some(0.0) && !matches!(row.fields.section.as_str(), "Документация" | "Комплекты") {
             number += 1;
             row.position = Some(number);
         }
@@ -454,8 +478,8 @@ fn table_page(d: &Drawing, cells: &[Vec<String>], first: bool) -> Vec<(Common, E
         *h += 1.0;
     }
     for row in &mut t.cells {
-        for cell in row {
-            cell.text_height = Some(3.5);
+        for (column, cell) in row.iter_mut().enumerate() {
+            cell.text_height = Some(if column < 2 || column == 5 { 2.5 } else { 3.5 });
         }
     }
     let headers = ["Формат", "Зона", "Поз.", "Обозначение", "Наименование", "Кол.", "Примечание"];
@@ -469,7 +493,7 @@ fn table_page(d: &Drawing, cells: &[Vec<String>], first: bool) -> Vec<(Common, E
             result.push(EntityKind::Text(text(
                 header.into(),
                 Vec2::new(x + width / 2.0, 284.5),
-                3.5,
+                if n == 0 { 2.5 } else { 3.5 },
                 if matches!(n, 0 | 1 | 2 | 5) { std::f64::consts::FRAC_PI_2 } else { 0.0 },
             )));
         }
@@ -501,7 +525,7 @@ fn table_page(d: &Drawing, cells: &[Vec<String>], first: bool) -> Vec<(Common, E
         })
         .collect()
 }
-fn fitted_lines(value: &str, width: f64, font: &cadcraft_fonts::TextFont) -> Vec<String> {
+fn fitted_lines(value: &str, width: f64, height: f64, font: &cadcraft_fonts::TextFont) -> Vec<String> {
     if value.is_empty() {
         return vec![String::new()];
     }
@@ -509,7 +533,7 @@ fn fitted_lines(value: &str, width: f64, font: &cadcraft_fonts::TextFont) -> Vec
     let mut start = 0;
     for (index, c) in value.char_indices() {
         let end = index + c.len_utf8();
-        if cadcraft_fonts::text_width(font, value.get(start..end).unwrap_or(""), 3.5, 1.0) > width && index > start {
+        if cadcraft_fonts::text_width(font, value.get(start..end).unwrap_or(""), height, 1.0) > width && index > start {
             lines.push(value.get(start..index).unwrap_or("").to_string());
             start = index;
         }
@@ -523,19 +547,41 @@ fn paginated(d: &Drawing, rows: &[Row]) -> Result<Vec<Vec<Vec<String>>>> {
     let font = d.text_style("GOST").map(cadcraft_render::style_font).unwrap_or_else(|| cadcraft_fonts::TextFont::resolve(cadcraft_fonts::GOST_FONT));
     for row in rows {
         // Match the actual native table font; never squeeze labels to fit a character estimate.
-        let designation = fitted_lines(&row.fields.designation, 68.0, &font);
-        let name = fitted_lines(&row.fields.name, 61.0, &font);
-        let note_text = if row.fields.material.is_empty() {
+        let formats = fitted_lines(&row.fields.format, WIDTHS[0] - 1.0, 2.5, &font);
+        let zones = fitted_lines(&row.fields.zone, WIDTHS[1] - 1.0, 2.5, &font);
+        let designation = fitted_lines(&row.fields.designation, 68.0, 3.5, &font);
+        let name = fitted_lines(&row.fields.name, 61.0, 3.5, &font);
+        let mut note_text = if row.fields.material.is_empty() {
             row.note.clone()
         } else if row.note.is_empty() {
             row.fields.material.clone()
         } else {
             format!("{}; {}", row.fields.material, row.note)
         };
-        let notes = fitted_lines(&note_text, 20.0, &font);
-        let lines = designation.len().max(name.len()).max(notes.len());
+        if !row.unit.is_empty() {
+            if !note_text.is_empty() {
+                note_text.push_str("; ");
+            }
+            note_text.push_str(&row.unit);
+        }
+        let notes = fitted_lines(&note_text, 20.0, 3.5, &font);
+        let amount = if row.fields.section == "Документация" {
+            String::new()
+        } else if let Some(text) = row.quantity.as_str() {
+            text.to_owned()
+        } else {
+            let mut text = row.quantity.to_string();
+            if let Some(decimal) = text.find('.') {
+                text.replace_range(decimal..=decimal, ",");
+            }
+            text
+        };
+        if cadcraft_fonts::text_width(&font, &amount, 2.5, 1.0) > WIDTHS[5] - 1.0 {
+            return Err(err("quantity cannot fit its column at 2.5 mm; review quantity precision"));
+        }
+        let lines = designation.len().max(name.len()).max(notes.len()).max(formats.len()).max(zones.len());
         let heading = row.fields.section != current_section;
-        let headings = fitted_lines(&row.fields.section, 61.0, &font);
+        let headings = fitted_lines(&row.fields.section, 61.0, 3.5, &font);
         let needed = lines + if heading { headings.len() } else { 0 };
         let limit = if pages.len() == 1 { 29 } else { 32 };
         if needed > limit {
@@ -561,12 +607,12 @@ fn paginated(d: &Drawing, rows: &[Row]) -> Result<Vec<Vec<Vec<String>>>> {
             }
             for n in 0..lines {
                 page.push(vec![
-                    String::new(),
-                    String::new(),
+                    formats.get(n).cloned().unwrap_or_default(),
+                    zones.get(n).cloned().unwrap_or_default(),
                     if n == 0 { row.position.map(|n| n.to_string()).unwrap_or_default() } else { String::new() },
                     designation.get(n).cloned().unwrap_or_default(),
                     name.get(n).cloned().unwrap_or_default(),
-                    if n == 0 && row.fields.section != "Документация" { row.quantity.to_string() } else { String::new() },
+                    if n == 0 { amount.clone() } else { String::new() },
                     notes.get(n).cloned().unwrap_or_default(),
                 ]);
             }
@@ -705,7 +751,7 @@ fn rebuild(d: &mut Drawing, r: &mut Record) -> Result<Vec<String>> {
         })?;
     }
     for l in &mut r.linked {
-        let current: Vec<_> = rows.iter().filter(|row| row.id == l.id && row.quantity > 0).collect();
+        let current: Vec<_> = rows.iter().filter(|row| row.id == l.id && row.quantity.as_f64().is_some_and(|n| n > 0.0)).collect();
         if let Some(row) = current.first() {
             l.last = row.fields.clone();
             l.sources = current.iter().flat_map(|r| r.sources.iter().copied()).take(MAX_SOURCES + 1).collect();
@@ -809,6 +855,88 @@ fn inspect(s: &mut Session, p: &Value) -> Result<Value> {
     keys(p, &["handle"])?;
     bound_drawing(s.doc()?)?;
     inspect_value(s.doc()?, handle(p, "handle")?)
+}
+
+fn export(s: &mut Session, p: &Value) -> Result<Value> {
+    keys(p, &["handle", "path"])?;
+    let path = p
+        .get("path")
+        .and_then(Value::as_str)
+        .filter(|v| !v.trim().is_empty() && v.len() <= 4096 && !v.contains('\0'))
+        .ok_or_else(|| err("nonempty output path required"))?;
+    let extension = std::path::Path::new(path).extension().and_then(|v| v.to_str()).unwrap_or("");
+    let xlsx = extension.eq_ignore_ascii_case("xlsx");
+    if !xlsx && !extension.eq_ignore_ascii_case("csv") {
+        return Err(err("output path must end in .csv or .xlsx"));
+    }
+    let d = s.doc()?;
+    bound_drawing(d)?;
+    let h = handle(p, "handle")?;
+    let record = load_record(d, h)?;
+    let (rows, findings) = rows(d, &record)?;
+    let (bytes, mime) = if xlsx {
+        let mut workbook = rust_xlsxwriter::Workbook::new();
+        let worksheet = workbook.add_worksheet();
+        let mut index = 0;
+        export_cells(&rows, |cells| {
+            for (column, cell) in cells.iter().enumerate() {
+                // Always literal strings: source text must never become a spreadsheet formula.
+                worksheet.write_string(index, column as u16, *cell).map_err(|e| err(e.to_string()))?;
+            }
+            index += 1;
+            Ok(())
+        })?;
+        (workbook.save_to_buffer().map_err(|e| err(e.to_string()))?, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+    } else {
+        let mut csv = String::from("\u{feff}");
+        export_cells(&rows, |cells| {
+            for (index, cell) in cells.iter().enumerate() {
+                if index != 0 {
+                    csv.push(';');
+                }
+                csv.push('"');
+                for c in cell.chars() {
+                    if c == '"' {
+                        csv.push('"');
+                    }
+                    csv.push(c);
+                }
+                csv.push('"');
+            }
+            csv.push_str("\r\n");
+            Ok(())
+        })?;
+        (csv.into_bytes(), "text/csv;charset=utf-8")
+    };
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let _ = mime;
+        crate::atomic_write::write_atomic(std::path::Path::new(path), &bytes).map_err(|e| err(format!("{path}: {e}")))?;
+    }
+    #[cfg(target_arch = "wasm32")]
+    crate::cmd::file::deliver().ok_or_else(|| err("file delivery unavailable"))?(path, mime, &bytes).map_err(err)?;
+    Ok(json!({"path":path,"bytes":bytes.len(),"rows":rows.len(),"findings":findings}))
+}
+
+fn export_cells(rows: &[Row], mut push: impl FnMut(&[&str]) -> Result<()>) -> Result<()> {
+    push(&["Раздел", "Формат", "Зона", "Поз.", "Обозначение", "Наименование", "Кол.", "Единицы", "Материал", "Примечание"])?;
+    for row in rows {
+        let position = row.position.map(|v| v.to_string()).unwrap_or_default();
+        let amount = row.quantity.as_str().map(str::to_owned).unwrap_or_else(|| row.quantity.to_string().replace('.', ","));
+        push(&[
+            &row.fields.section,
+            &row.fields.format,
+            &row.fields.zone,
+            &position,
+            &row.fields.designation,
+            &row.fields.name,
+            &amount,
+            &row.unit,
+            &row.fields.material,
+            &row.note,
+        ])?;
+    }
+    Ok(())
 }
 fn point(p: &Value, key: &str) -> Result<Vec2> {
     let a = p.get(key).and_then(Value::as_array).filter(|a| a.len() == 2).ok_or_else(|| err(format!("{key}: [x,y] required")))?;

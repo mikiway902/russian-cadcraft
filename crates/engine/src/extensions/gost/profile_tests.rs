@@ -7,6 +7,37 @@ fn imperial_session() -> Session {
 }
 
 #[test]
+fn entity_line_overrides_are_reported_without_changing_geometry() {
+    let mut s = imperial_session();
+    install(&mut s, &json!({})).unwrap();
+    let result = s.execute("line", &json!({"points":[[0,0],[10,0]]})).unwrap();
+    let h = cadcraft_doc::Handle::parse_hex(result["handles"][0].as_str().unwrap()).unwrap();
+    for (weight, linetype, scale, expected) in [
+        (Lineweight::Mm100(13), "ByLayer", 1.0, true),
+        (Lineweight::ByLayer, "GOST-HIDDEN", 1.0, true),
+        (Lineweight::ByLayer, "ByLayer", 2.0, true),
+        (Lineweight::ByBlock, "ByBlock", 1.0, true),
+        (Lineweight::ByLayer, "ByLayer", 1.0, false),
+        (Lineweight::Mm100(70), "Continuous", 1.0, false),
+    ] {
+        s.doc_mut()
+            .unwrap()
+            .modify_entity(h, |e| {
+                e.common.layer = "GOST-OUTLINE".into();
+                e.common.lineweight = weight;
+                e.common.linetype = linetype.into();
+                e.common.ltscale = scale;
+            })
+            .unwrap();
+        let before = s.doc().unwrap().clone();
+        let report = run_check(&mut s, &json!({})).unwrap();
+        let found = report["findings"].as_array().unwrap().iter().any(|f| f["code"] == "entity.lineOverrides");
+        assert_eq!(found, expected, "{weight:?}, {linetype}, {scale}");
+        assert_eq!(s.doc().unwrap(), &before);
+    }
+}
+
+#[test]
 fn installation_is_idempotent_and_preserves_unrelated_records() {
     let mut s = imperial_session();
     let text = TextStyle { name: "Workshop".into(), font: "Local font".into(), width_factor: 0.8, ..TextStyle::default() };
@@ -384,4 +415,21 @@ fn checking_reports_selected_editions_and_evidence_limits_without_migrating_lega
     }
     assert_eq!(report["status"], "manual_review_required");
     assert!(!report["normativeProfile"]["access_limitations"].as_array().unwrap().is_empty());
+}
+
+#[test]
+fn independent_text_form_does_not_require_graphical_only_primary_fields() {
+    let mut s = crate::extensions::new_session();
+    s.execute("gost.sheet", &json!({"layout":"Text","form":"2","fields":{"TITLE":"Инструкция","DESIGNATION":"АБВГ.001","ORG":"Цех"}})).unwrap();
+    let before = s.doc().unwrap().clone();
+    let report = run_check(&mut s, &json!({})).unwrap();
+    assert!(
+        !report["findings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|finding| finding["location"] == "layout:Text" && finding["code"] == "sheet.attributeMissing"),
+        "{report}"
+    );
+    assert_eq!(s.doc().unwrap(), &before);
 }

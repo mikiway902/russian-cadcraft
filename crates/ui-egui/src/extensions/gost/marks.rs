@@ -1,10 +1,11 @@
 //! Typed property controls for native engineering symbols; no separate rendering path.
+use super::Editor;
 use crate::CadApp;
 use crate::managers::{Action, no_drawing, set_temp, temp};
 use egui::vec2;
 use serde_json::{Value, json};
 
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 struct State {
     uid: u64,
     kind: String,
@@ -65,46 +66,68 @@ fn flag(ui: &mut egui::Ui, p: &mut Value, key: &str, label: &str) {
     }
 }
 
+fn editor_state(app: &mut CadApp, ctx: &egui::Context, name: &str) -> Option<(State, Editor<State>)> {
+    let doc = app.session.state().ok()?;
+    let (uid, revision) = (doc.uid, doc.revision);
+    let pass = ctx.cumulative_pass_nr();
+    let selected = if name == "gostsymboledit" { app.session.selection().first().map(|h| h.hex()).unwrap_or_default() } else { String::new() };
+    let cached = temp::<Editor<State>>(ctx, &format!("{name}_editor"));
+    let mut st = temp::<State>(ctx, &format!("{name}_state"))
+        .filter(|s| s.uid == uid && cached.as_ref().is_some_and(|e| !e.reopened(pass)))
+        .unwrap_or_else(|| {
+            let kind = match name {
+                "gostroughness" => "roughness",
+                "gostweld" => "weld",
+                "gostthread" => "thread",
+                _ => "tolerance",
+            };
+            State {
+                uid,
+                kind: kind.into(),
+                handle: None,
+                parameters: defaults(kind),
+                at: [app.session.cursor.x, app.session.cursor.y],
+                rotation: 0.0,
+                error: None,
+                result: None,
+            }
+        });
+    let mut editor =
+        cached.filter(|e| e.baseline().uid == uid && !e.reopened(pass)).unwrap_or_else(|| Editor::new(pass, revision, selected.clone(), &st));
+    let owner_changed = editor.selection != selected;
+    editor.selection = selected;
+    let refresh = editor.observe(pass, revision, owner_changed, &st);
+    if !editor.conflict && (refresh || (name == "gostsymboledit" && st.handle.is_none() && st.error.is_none())) {
+        let params = if name == "gostsymboledit" { json!({}) } else { json!({"handle":st.handle}) };
+        if name == "gostsymboledit" || st.handle.is_some() {
+            st.result = None;
+            st.error = None;
+            st.handle = None;
+            match app.run("gost.symbol.inspect", params) {
+                Ok(v) => {
+                    st.handle = v["handle"].as_str().map(str::to_string);
+                    st.kind = v["kind"].as_str().unwrap_or("roughness").into();
+                    st.parameters = v["parameters"].clone();
+                }
+                Err(e) => st.error = Some(e),
+            }
+        }
+        editor.accept(revision, &st);
+    }
+    Some((st, editor))
+}
+
 pub(super) fn dialog(app: &mut CadApp, ctx: &egui::Context, name: &str, open: &mut bool) -> Action {
-    let Ok(doc) = app.session.state() else {
+    let Some((mut st, mut editor)) = editor_state(app, ctx, name) else {
         no_drawing(ctx, crate::tl!("GOST / ESKD"), open);
         return None;
     };
-    let selected = if name == "gostsymboledit" { app.session.selection().first().map(|h| h.hex()).unwrap_or_default() } else { String::new() };
-    let key = format!("{name}_{selected}_state");
-    let mut st = temp::<State>(ctx, &key).filter(|s| s.uid == doc.uid).unwrap_or_else(|| {
-        let kind = match name {
-            "gostroughness" => "roughness",
-            "gostweld" => "weld",
-            "gostthread" => "thread",
-            _ => "tolerance",
-        };
-        State {
-            uid: doc.uid,
-            kind: kind.into(),
-            handle: None,
-            parameters: defaults(kind),
-            at: [app.session.cursor.x, app.session.cursor.y],
-            rotation: 0.0,
-            error: None,
-            result: None,
-        }
-    });
-    if name == "gostsymboledit" && st.handle.is_none() && st.error.is_none() {
-        match app.run("gost.symbol.inspect", json!({})) {
-            Ok(v) => {
-                st.handle = v["handle"].as_str().map(str::to_string);
-                st.kind = v["kind"].as_str().unwrap_or("roughness").into();
-                st.parameters = v["parameters"].clone();
-            }
-            Err(e) => st.error = Some(e),
-        }
-    }
     let mut apply = false;
     let mut close = false;
     egui::Window::new(crate::tl!("GOST Engineering Symbol")).id(egui::Id::unique(name)).open(open).default_size(vec2(520.0, 600.0)).show(ctx, |ui| {
         egui::ScrollArea::vertical().max_height(ctx.content_rect().height() * 0.75).show(ui, |ui| {
             ui.label(crate::tl!("Editable native geometry. Verify manufacturing requirements and final printed output."));
+            editor.warning(ui);
             if let Some(h) = &st.handle {
                 ui.label(format!("{}: {h}", crate::tl!("Object")));
             }
@@ -261,7 +284,8 @@ pub(super) fn dialog(app: &mut CadApp, ctx: &egui::Context, name: &str, open: &m
                 }
                 _ => {}
             }
-            if ui.add_enabled(name != "gostsymboledit" || st.handle.is_some(), egui::Button::new(crate::tl!("Apply"))).clicked() {
+            if ui.add_enabled(!editor.conflict && (name != "gostsymboledit" || st.handle.is_some()), egui::Button::new(crate::tl!("Apply"))).clicked()
+            {
                 apply = true;
             }
             if let Some(e) = &st.error {
@@ -281,7 +305,7 @@ pub(super) fn dialog(app: &mut CadApp, ctx: &egui::Context, name: &str, open: &m
             }
         });
     });
-    if apply {
+    if apply && !editor.conflict {
         let (command, params) = if let Some(handle) = &st.handle {
             ("gost.symbol.edit".to_string(), json!({"handle":handle,"patch":st.parameters}))
         } else {
@@ -297,13 +321,70 @@ pub(super) fn dialog(app: &mut CadApp, ctx: &egui::Context, name: &str, open: &m
                 if st.kind != "tolerance" {
                     st.handle = v["handle"].as_str().map(str::to_string);
                 }
+                editor.accept(app.session.state().map_or(0, |s| s.revision), &st);
             }
             Err(e) => st.error = Some(e),
         }
     }
-    set_temp(ctx, &key, st);
+    set_temp(ctx, &format!("{name}_state"), st);
+    set_temp(ctx, &format!("{name}_editor"), editor);
     if close {
         *open = false;
     }
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn setup() -> (CadApp, egui::Context, String) {
+        let mut app = CadApp::new(cadcraft_engine::extensions::new_session(), crate::Services::default());
+        app.run("gost.sheet", json!({})).unwrap();
+        let symbol = app.run("gost.roughness", json!({"at":[40,80],"value":3.2})).unwrap();
+        let handle = symbol["handle"].as_str().unwrap().to_string();
+        app.run("select", json!({"handles":[handle]})).unwrap();
+        (app, egui::Context::default(), handle)
+    }
+
+    fn cache(ctx: &egui::Context, st: State, editor: Editor<State>) {
+        set_temp(ctx, "gostsymboledit_state", st);
+        set_temp(ctx, "gostsymboledit_editor", editor);
+    }
+
+    #[test]
+    fn clean_symbol_editor_reloads_external_edits_and_undo() {
+        let (mut app, ctx, handle) = setup();
+        let (st, editor) = editor_state(&mut app, &ctx, "gostsymboledit").unwrap();
+        cache(&ctx, st, editor);
+        app.run("gost.symbol.edit", json!({"handle":handle,"patch":{"value":6.3}})).unwrap();
+        let (st, editor) = editor_state(&mut app, &ctx, "gostsymboledit").unwrap();
+        assert_eq!(st.parameters["value"], 6.3);
+        assert!(!editor.conflict);
+        cache(&ctx, st, editor);
+        app.run("undo", json!({})).unwrap();
+        assert_eq!(app.run("gost.symbol.inspect", json!({"handle":handle})).unwrap()["parameters"]["value"], 3.2);
+        let (st, editor) = editor_state(&mut app, &ctx, "gostsymboledit").unwrap();
+        assert!(st.handle.is_none(), "Undo clears selection; no stale edit target may remain");
+        assert!(st.error.is_some());
+        assert!(!editor.conflict);
+        cache(&ctx, st, editor);
+        app.run("select", json!({"handles":[handle]})).unwrap();
+        let (st, editor) = editor_state(&mut app, &ctx, "gostsymboledit").unwrap();
+        assert_eq!(st.parameters["value"], 3.2);
+        assert!(!editor.conflict);
+    }
+
+    #[test]
+    fn dirty_symbol_editor_preserves_draft_and_blocks_stale_apply() {
+        let (mut app, ctx, handle) = setup();
+        let (mut st, editor) = editor_state(&mut app, &ctx, "gostsymboledit").unwrap();
+        st.parameters["value"] = json!(1.6);
+        cache(&ctx, st, editor);
+        app.run("gost.symbol.edit", json!({"handle":handle,"patch":{"value":6.3}})).unwrap();
+        let (st, editor) = editor_state(&mut app, &ctx, "gostsymboledit").unwrap();
+        assert!(editor.conflict);
+        assert_eq!(st.parameters["value"], 1.6);
+        assert_eq!(app.run("gost.symbol.inspect", json!({"handle":handle})).unwrap()["parameters"]["value"], 6.3);
+    }
 }

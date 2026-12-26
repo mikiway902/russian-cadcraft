@@ -49,7 +49,7 @@ pub(super) fn specs() -> Vec<CommandSpec> {
             .interactive(|_| Ok(Box::new(crate::cmd::machines::SelectRun::new(INSPECT, "GOST.SYMBOL.INSPECT")))),
         CommandSpec::new(TOL, "GOST Geometric Tolerance", tolerance)
             .menu(&["Format", "GOST", "GOST Geometric Tolerance"])
-            .params("{at:[x,y],symbol:existing TOLERANCE characteristic,tol1:positive number|string|{value,diameter?:bool,material?:M},tol2?,datums?:[letter|{letter,material?:M}] (up to 3 distinct bases),line2?:{symbol,tol1,tol2?,datums?},projected?:bool,height?:positive mm,datumId?:uppercase base,rotation?:degrees}; raw text/style overrides are rejected; delegates native TOLERANCE using GOST text/dimension style, scale 1 in paper space")
+            .params("{at:[x,y],symbol:existing TOLERANCE characteristic,tol1:positive number|string|{value,diameter?:bool,material?:M|L},tol2?,datums?:[letter|{letter,material?:M|L}] (up to 3 distinct bases; common base A-B),line2?:{symbol,tol1,tol2?,datums?},projected?:bool (modifier after first tolerance value; length/location require separate theoretically exact dimensions),datumId?:uppercase base,rotation?:degrees}; raw text/style overrides are rejected; delegates native TOLERANCE using GOST text/dimension style, scale 1 in paper space")
             .interactive(|_| Ok(Box::new(CreateM::new(TOL, "GOST.TOLERANCE")))),
     ]
 }
@@ -862,7 +862,7 @@ fn tolerance_value(v: &Value, name: &str) -> Result<cadcraft_doc::GdtTol> {
                 t.diameter = d.as_bool().ok_or_else(|| bad(TOL, "diameter must be boolean"))?;
             }
             if let Some(m) = o.get("material") {
-                t.material = Some(m.as_str().ok_or_else(|| bad(TOL, "material must be M"))?.to_string());
+                t.material = Some(m.as_str().ok_or_else(|| bad(TOL, "material must be M or L"))?.to_string());
             }
             t
         }
@@ -870,13 +870,19 @@ fn tolerance_value(v: &Value, name: &str) -> Result<cadcraft_doc::GdtTol> {
     };
     let n = t.value.replace(',', ".").parse::<f64>().map_err(|_| bad(TOL, format!("{name} value must be numeric")))?;
     number(TOL, name, n, 1e-9, 1e6)?;
-    if t.material.as_deref().is_some_and(|m| m != "M") {
-        return Err(bad(TOL, "this GOST wrapper supports only maximum-material M; use native TOLERANCE for other conventions"));
+    if t.material.as_deref().is_some_and(|m| !matches!(m, "M" | "L")) {
+        return Err(bad(TOL, "material must be maximum-material M or least-material L"));
     }
     Ok(t)
 }
 fn base(text: &str) -> bool {
-    !text.is_empty() && text.chars().count() <= 3 && text.chars().all(|c| c.is_ascii_uppercase() || ('А'..='Я').contains(&c))
+    text.chars().count() == 1 && text.chars().all(|c| c.is_ascii_uppercase() || ('А'..='Я').contains(&c) || c == 'Ё')
+}
+fn datum_base(text: &str) -> bool {
+    match text.split_once('-') {
+        Some((left, right)) => base(left) && base(right) && left != right,
+        None => base(text),
+    }
 }
 fn normalize_line(p: &Value) -> Result<Value> {
     let o = p.as_object().ok_or_else(|| bad(TOL, "tolerance line must be an object"))?;
@@ -893,7 +899,12 @@ fn normalize_line(p: &Value) -> Result<Value> {
     if t1.diameter
         && !matches!(
             characteristic,
-            GdtSymbol::Position | GdtSymbol::Straightness | GdtSymbol::Parallelism | GdtSymbol::Perpendicularity | GdtSymbol::Angularity
+            GdtSymbol::Position
+                | GdtSymbol::Concentricity
+                | GdtSymbol::Straightness
+                | GdtSymbol::Parallelism
+                | GdtSymbol::Perpendicularity
+                | GdtSymbol::Angularity
         )
     {
         return Err(bad(TOL, "diameter zone is not supported for this characteristic"));
@@ -930,16 +941,22 @@ fn normalize_line(p: &Value) -> Result<Value> {
                         letter: o.get("letter").and_then(Value::as_str).ok_or_else(|| bad(TOL, "datum letter is required"))?.into(),
                         material: o
                             .get("material")
-                            .map(|v| v.as_str().map(str::to_owned).ok_or_else(|| bad(TOL, "datum material must be M")))
+                            .map(|v| v.as_str().map(str::to_owned).ok_or_else(|| bad(TOL, "datum material must be M or L")))
                             .transpose()?,
                     }
                 }
                 _ => return Err(bad(TOL, "invalid datum")),
             };
-            if !base(&datum.letter) || datum.material.as_deref().is_some_and(|m| m != "M") || seen.contains(&datum.letter) {
-                return Err(bad(TOL, "bases must be distinct uppercase Latin/Russian letters with optional M"));
+            if !datum_base(&datum.letter)
+                || datum.material.as_deref().is_some_and(|m| !matches!(m, "M" | "L"))
+                || datum.letter.split('-').any(|letter| seen.iter().any(|previous| previous == letter))
+            {
+                return Err(bad(
+                    TOL,
+                    "bases must be distinct uppercase Latin/Russian letters, optionally paired with a hyphen for a common base, with optional M or L",
+                ));
             }
-            seen.push(datum.letter.clone());
+            seen.extend(datum.letter.split('-').map(str::to_owned));
             normalized.push(json!({"letter":datum.letter,"material":datum.material}));
         }
         if !ds.is_empty() && form {
@@ -975,17 +992,13 @@ fn tolerance(s: &mut Session, p: &Value) -> Result<Value> {
         None => false,
         Some(v) => v.as_bool().ok_or_else(|| bad(TOL, "projected must be boolean"))?,
     };
-    if let Some(v) = p.get("height") {
-        let h = v.as_f64().ok_or_else(|| bad(TOL, "height must be positive mm"))?;
-        number(TOL, "height", h, 0.001, 1e6)?;
-        if !projected {
-            return Err(bad(TOL, "height requires projected:true"));
-        }
-        native["height"] = json!(decimal(h));
-    } else if projected {
-        return Err(bad(TOL, "projected:true requires a positive height"));
+    if p.get("height").is_some() {
+        return Err(bad(
+            TOL,
+            "projected-zone length and location require theoretically exact dimensions (GOST R 2.308-2023 5.14), not a height row in the frame",
+        ));
     }
-    native["projected"] = json!(projected);
+    native["tol1"]["projected"] = json!(projected);
     if let Some(v) = p.get("datumId") {
         let id = v.as_str().filter(|v| base(v)).ok_or_else(|| bad(TOL, "datumId must be uppercase base letters"))?;
         native["datumId"] = json!(id);
@@ -1037,7 +1050,7 @@ fn tolerance(s: &mut Session, p: &Value) -> Result<Value> {
     result["delegatedTo"] = json!("tolerance");
     result["style"] = json!(style.name);
     result["limitations"] = json!([
-        "Native feature-control frame, not a geometric measurement or a certificate. Maximum-material M is supported; other material conventions use native TOLERANCE. Datum selection and zone suitability require engineering review."
+        "Native feature-control frame, not a geometric measurement or a certificate. Maximum-material M and least-material L are supported. Datum selection and zone suitability require engineering review."
     ]);
     Ok(result)
 }

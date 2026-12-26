@@ -11,6 +11,21 @@ mod gost;
 #[cfg(feature = "gost")]
 pub(crate) mod models;
 
+pub(crate) type ToolGroup =
+    (&'static str, &'static [(crate::icons::Icon, &'static str, &'static str)], &'static [(crate::icons::Icon, &'static str, &'static str)]);
+
+/// Optional extension categories reuse the native Tool Sets visibility and dispatch.
+pub(crate) fn drafting_tools() -> &'static [ToolGroup] {
+    #[cfg(feature = "gost")]
+    {
+        gost::TOOLS
+    }
+    #[cfg(not(feature = "gost"))]
+    {
+        &[]
+    }
+}
+
 /// The dialog bindings provided by one compiled extension.
 pub struct ExtensionDescriptor {
     pub id: &'static str,

@@ -92,7 +92,7 @@ impl State {
                 ui.selectable_value(&mut self.presentation, "imposed", crate::tl!("Imposed cross-section — thin contour"));
             });
             if self.presentation != "cutaway" {
-                ui.small(crate::tl!("Cross-sections contain only the cutting-plane regions."));
+                ui.small(crate::tl!("Cross-sections keep the full native contour when the plane contains a cavity's axis; hatching remains material-only."));
             }
             if self.presentation == "imposed" {
                 ui.small(crate::tl!("Imposed cross-sections do not erase the underlying view."));

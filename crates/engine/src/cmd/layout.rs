@@ -865,7 +865,7 @@ fn run_plot(s: &mut Session, p: &Value, cmd: &str) -> Result<Value> {
     };
     let pages = sheets.as_ref().map_or(1, Vec::len);
     let format = opts.get("output").and_then(Value::as_str).map(str::to_ascii_lowercase).unwrap_or_else(|| "pdf".into());
-    match str_param(p, "path") {
+    let result: Result<Value> = match str_param(p, "path") {
         Some(_path) => {
             #[cfg(not(target_arch = "wasm32"))]
             {
@@ -885,7 +885,10 @@ fn run_plot(s: &mut Session, p: &Value, cmd: &str) -> Result<Value> {
             }
         }
         None => Ok(json!({ "data": base64_encode(&bytes), "bytes": bytes.len(), "layout": layout, "pages": pages, "format": format })),
-    }
+    };
+    let mut result = result?;
+    super::exchange::report_appearance_only(s, &mut result);
+    Ok(result)
 }
 
 /// The model-space rectangle a plot of `plotArea` covers: `extents` (default) plots everything,

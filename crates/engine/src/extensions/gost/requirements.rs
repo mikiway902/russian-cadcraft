@@ -80,6 +80,14 @@ fn builtin() -> BTreeMap<String, Template> {
     [
         ("edges", "Кромки", "Неуказанные острые кромки притупить до {size} мм."),
         ("coating", "Покрытие", "Нанести покрытие {coating} на поверхности, отмеченные на чертеже."),
+        // GOST 2.310-2022 §§4–5: scope and resulting properties remain explicit user inputs.
+        ("coating-all", "Покрытие всех поверхностей", "Покрытие {coating}."),
+        ("coating-surface", "Покрытие обозначенной поверхности", "Покрытие поверхности {surface}: {coating}."),
+        ("coating-except", "Покрытие с исключением", "Покрытие {coating}, кроме поверхности {surface}."),
+        ("treatment-hardness", "Твердость после обработки", "{hardness} {scale}."),
+        ("treatment-depth", "Глубина и твердость после обработки", "h {depth} мм; {hardness} {scale}."),
+        ("treatment-surface", "Свойства обозначенной поверхности", "Поверхность {surface} — h {depth} мм; {hardness} {scale}."),
+        ("treatment-except", "Твердость с исключением", "{hardness} {scale}, кроме поверхности {surface}."),
         ("inspection", "Контроль", "Проверить размер {dimension} методом {method}."),
         ("cleaning", "Очистка", "Перед сборкой очистить детали от стружки и технологических загрязнений."),
     ]

@@ -8,12 +8,57 @@ use crate::extensions::{DialogSpec, ExtensionDescriptor};
 use crate::managers::{Action, no_drawing, set_temp, temp};
 
 mod book;
+mod fasteners;
 mod marks;
+mod materials;
 mod position;
 mod projection;
 mod requirements;
 mod specification;
 mod standards;
+mod treatment;
+
+pub(super) const TOOLS: &[super::ToolGroup] = &[
+    (
+        "GOST Sheets",
+        &[],
+        &[
+            (crate::icons::Icon::Rectangle, "gost.sheet", "GOST Drawing Sheet"),
+            (crate::icons::Icon::AttDef, "gost.sheet.set", "GOST Sheet Properties"),
+            (crate::icons::Icon::Table, "gost.document", "GOST Document Properties"),
+            (crate::icons::Icon::Gear, "gost.setup", "GOST Drawing Setup"),
+            (crate::icons::Icon::Parameters, "gost.profile", "GOST Normative Profile"),
+        ],
+    ),
+    (
+        "GOST Annotations",
+        &[],
+        &[
+            (crate::icons::Icon::XLine, "gost.center", "GOST Center Axes"),
+            (crate::icons::Icon::Line, "gost.section", "GOST Cutting Plane"),
+            (crate::icons::Icon::Text, "gost.view", "GOST View Designation"),
+            (crate::icons::Icon::Hatch, "gost.hatch", "GOST Metal Hatch"),
+            (crate::icons::Icon::DimLinear, "gost.tolerance", "GOST Geometric Tolerance"),
+            (crate::icons::Icon::MLeader, "gost.roughness", "GOST Roughness"),
+            (crate::icons::Icon::Line, "gost.weld", "GOST Weld"),
+            (crate::icons::Icon::Circle, "gost.thread", "GOST Symbolic Thread"),
+            (crate::icons::Icon::MLeader, "gost.treatment", "GOST Local Treatment"),
+            (crate::icons::Icon::BlockEdit, "gost.symbol.edit", "Edit GOST Engineering Symbol"),
+        ],
+    ),
+    (
+        "GOST Documentation",
+        &[],
+        &[
+            (crate::icons::Icon::MText, "gost.requirements", "GOST Technical Requirements"),
+            (crate::icons::Icon::Table, "gost.specification", "GOST Specification"),
+            (crate::icons::Icon::MLeader, "gost.position", "GOST Position"),
+            (crate::icons::Icon::BlockCreate, "gost.fastener", "GOST Fastener"),
+            (crate::icons::Icon::Parameters, "gost.materials", "GOST Materials Catalog"),
+            (crate::icons::Icon::Search, "gost.check", "GOST Drawing Check"),
+        ],
+    ),
+];
 
 pub(super) const DESCRIPTOR: ExtensionDescriptor = ExtensionDescriptor {
     id: "gost",
@@ -29,6 +74,9 @@ pub(super) const DESCRIPTOR: ExtensionDescriptor = ExtensionDescriptor {
         DialogSpec { commands: &["gost.thread"], name: "gostthread", render: marks::dialog },
         DialogSpec { commands: &["gost.symbol.edit"], name: "gostsymboledit", render: marks::dialog },
         DialogSpec { commands: &["gost.tolerance"], name: "gosttolerance", render: marks::dialog },
+        DialogSpec { commands: &["gost.materials"], name: "gostmaterials", render: materials::dialog },
+        DialogSpec { commands: &["gost.fastener"], name: "gostfastener", render: fasteners::dialog },
+        DialogSpec { commands: &["gost.treatment"], name: "gosttreatment", render: treatment::dialog },
         DialogSpec {
             commands: &["gost.requirements", "gost.requirements.templates"],
             name: "gostrequirements",
@@ -97,6 +145,38 @@ impl<T: Clone + PartialEq> Editor<T> {
     }
 }
 
+struct SheetFormat {
+    format: String,
+    landscape_allowed: bool,
+}
+
+type SheetFormats = Result<Vec<SheetFormat>, String>;
+
+fn sheet_formats(app: &mut CadApp, ctx: &egui::Context) -> std::sync::Arc<SheetFormats> {
+    const KEY: &str = "gost_sheet_formats";
+    if let Some(formats) = temp::<std::sync::Arc<SheetFormats>>(ctx, KEY) {
+        return formats;
+    }
+    let formats = std::sync::Arc::new(load_sheet_formats(app));
+    set_temp(ctx, KEY, formats.clone());
+    formats
+}
+
+fn load_sheet_formats(app: &mut CadApp) -> SheetFormats {
+    const COMMAND: &str = "gost.sheet.formats";
+    let malformed = || format!("{}: {COMMAND}", crate::tl!("Malformed engine response"));
+    let report = app.run(COMMAND, json!({})).map_err(|e| format!("{COMMAND}: {e}"))?;
+    let rows = report["formats"].as_array().filter(|rows| !rows.is_empty()).ok_or_else(malformed)?;
+    rows.iter()
+        .map(|row| {
+            Ok(SheetFormat {
+                format: row["format"].as_str().filter(|s| !s.is_empty()).ok_or_else(malformed)?.to_owned(),
+                landscape_allowed: row["landscape_allowed"].as_bool().ok_or_else(malformed)?,
+            })
+        })
+        .collect()
+}
+
 #[derive(Clone)]
 struct State {
     uid: u64,
@@ -105,7 +185,7 @@ struct State {
     layout: String,
     format: String,
     landscape: bool,
-    continuation: bool,
+    form: String,
     automatic: bool,
     font: String,
     scale: f64,
@@ -125,7 +205,7 @@ fn initial(app: &mut CadApp) -> State {
         layout,
         format: "A4".into(),
         landscape: false,
-        continuation: false,
+        form: "1".into(),
         automatic: true,
         font: d.and_then(|d| d.text_style("GOST")).map_or_else(|| cadcraft_fonts::GOST_FONT.into(), |s| s.font.clone()),
         scale: d.and_then(|d| d.dim_style("GOST")).map_or(1.0, |s| s.scale),
@@ -164,15 +244,28 @@ fn sheet_params(st: &State, continuation: bool) -> Value {
             !v.trim().is_empty()
                 && (!continuation || matches!(*k, "DESIGNATION" | "VERSION" | "SHEET"))
                 && (!st.automatic || !matches!(*k, "SHEET" | "SHEETS"))
+                && (st.automatic || st.form != "2" || !matches!(*k, "MATERIAL" | "MASS" | "SCALE"))
         })
         .map(|(k, v)| ((*k).into(), json!(v.trim())))
         .collect();
     let mut params = json!({"layout":st.layout.trim(),"format":st.format,"landscape":st.landscape,
         "automatic":st.automatic,"font":st.font.trim(),"fields":fields});
     if !st.automatic {
-        params["form"] = json!(if continuation { "2a" } else { "1" });
+        params["form"] = json!(st.form);
     }
     params
+}
+
+fn form_selector(ui: &mut egui::Ui, id: &str, form: &mut String) {
+    craft_ui::ComboBox::from_id_salt(id).selected_text(form.as_str()).show_ui(ui, |ui| {
+        for (code, label) in [
+            ("1", crate::tl!("First drawing sheet: form 1, 185 × 55 mm")),
+            ("2", crate::tl!("First text-document sheet: form 2, 185 × 40 mm")),
+            ("2a", crate::tl!("Continuation sheet: form 2a, 185 × 15 mm")),
+        ] {
+            ui.selectable_value(form, code.to_string(), label);
+        }
+    });
 }
 
 fn field_label(tag: &str) -> &str {
@@ -218,9 +311,11 @@ fn dialog(app: &mut CadApp, ctx: &egui::Context, name: &str, open: &mut bool) ->
     }
     let mut action = None;
     let mut close = false;
+    let mut report_path = temp::<String>(ctx, "gost_report_path").unwrap_or_else(|| "gost-check.json".into());
     if name == "gostcheck" && st.result.is_none() && st.error.is_none() {
         action = Some(("gost.check", json!({})));
     }
+    let report_stale = name == "gostcheck" && st.result.is_some() && st.revision != revision;
     let title = match name {
         "gostsheet" => crate::tl!("GOST Drawing Sheet"),
         "gostcheck" => crate::tl!("GOST Drawing Check"),
@@ -245,37 +340,46 @@ fn dialog(app: &mut CadApp, ctx: &egui::Context, name: &str, open: &mut bool) ->
                     action = Some(("gost.setup", json!({"font": st.font.trim(), "scale": st.scale})));
                 }
             } else if name == "gostsheet" {
+                let formats = sheet_formats(app, ctx);
                 egui::Grid::new("gost_sheet_options").num_columns(2).show(ui, |ui| {
                     let l = ui.label(crate::tl!("Layout name"));
                     ui.text_edit_singleline(&mut st.layout).labelled_by(l.id);
                     ui.end_row();
                     let l = ui.label(crate::tl!("Paper format"));
-                    craft_ui::ComboBox::from_id_salt("gost_paper")
-                        .selected_text(&st.format)
-                        .show_ui(ui, |ui| {
-                            for f in ["A4", "A3", "A2", "A1", "A0"] {
-                                ui.selectable_value(&mut st.format, f.into(), f);
-                            }
-                        })
-                        .response
-                        .labelled_by(l.id);
+                    ui.add_enabled_ui(formats.is_ok(), |ui| {
+                        craft_ui::ComboBox::from_id_salt("gost_paper")
+                            .selected_text(&st.format)
+                            .show_ui(ui, |ui| {
+                                if let Ok(formats) = formats.as_ref() {
+                                    for f in formats {
+                                        if ui.selectable_label(st.format == f.format, &f.format).clicked() {
+                                            st.format.clone_from(&f.format);
+                                        }
+                                    }
+                                }
+                            })
+                            .response
+                            .labelled_by(l.id);
+                    });
                     ui.end_row();
                 });
+                if let Err(e) = formats.as_ref() {
+                    ui.colored_label(ui.visuals().error_fg_color, e);
+                }
                 if st.format == "A4" {
                     st.landscape = false;
                 }
-                ui.add_enabled_ui(st.format != "A4", |ui| {
+                let landscape_allowed = st.format != "A4"
+                    && formats.as_ref().as_ref().is_ok_and(|formats| formats.iter().any(|f| f.format == st.format && f.landscape_allowed));
+                ui.add_enabled_ui(landscape_allowed, |ui| {
                     ui.checkbox(&mut st.landscape, crate::tl!("Landscape"));
                 });
                 ui.checkbox(&mut st.automatic, crate::tl!("Automatic drawing-book sheet"));
-                let mut continuation = if st.automatic { st.automatic_continuation.unwrap_or(false) } else { st.continuation };
                 ui.add_enabled_ui(!st.automatic, |ui| {
-                    ui.checkbox(&mut continuation, crate::tl!("Continuation sheet (form 2a)"));
+                    form_selector(ui, "gost_new_form", &mut st.form);
                 });
-                if !st.automatic {
-                    st.continuation = continuation;
-                }
-                ui.label(crate::tl!("First drawing sheet: form 1, 185 × 55 mm. Continuation: form 2a, 185 × 15 mm."));
+                let continuation = if st.automatic { st.automatic_continuation.unwrap_or(false) } else { st.form == "2a" };
+                ui.label(crate::tl!("Independent text-document sheets use form 2, 185 × 40 mm."));
                 ui.separator();
                 egui::Grid::new("gost_title_fields").num_columns(2).show(ui, |ui| {
                     for (tag, value) in &mut st.fields {
@@ -285,18 +389,35 @@ fn dialog(app: &mut CadApp, ctx: &egui::Context, name: &str, open: &mut bool) ->
                         if continuation && !matches!(*tag, "DESIGNATION" | "VERSION" | "SHEET") {
                             continue;
                         }
+                        if !st.automatic && st.form == "2" && matches!(*tag, "MATERIAL" | "MASS" | "SCALE") {
+                            continue;
+                        }
                         let l = ui.label(field_label(tag));
                         ui.text_edit_singleline(value).labelled_by(l.id);
                         ui.end_row();
                     }
                 });
                 ui.label(crate::tl!("Empty approval and signature fields remain empty. Edit block attributes for additional fields."));
-                if ui.add_enabled(!st.automatic || st.automatic_continuation.is_some(), egui::Button::new(crate::tl!("Create GOST Sheet"))).clicked()
+                if ui
+                    .add_enabled(
+                        formats.is_ok() && (!st.automatic || st.automatic_continuation.is_some()),
+                        egui::Button::new(crate::tl!("Create GOST Sheet")),
+                    )
+                    .clicked()
                 {
                     action = Some(("gost.sheet", sheet_params(&st, continuation)));
                 }
             } else if ui.button(crate::tl!("Run GOST Check")).clicked() {
                 action = Some(("gost.check", json!({})));
+            }
+            if name == "gostcheck" {
+                ui.horizontal(|ui| {
+                    ui.label(crate::tl!("Report file"));
+                    ui.text_edit_singleline(&mut report_path);
+                    if ui.button(crate::tl!("Export JSON report")).clicked() {
+                        action = Some(("gost.check.export", json!({"path":report_path})));
+                    }
+                });
             }
             if let Some(e) = &st.error {
                 ui.colored_label(egui::Color32::from_rgb(220, 80, 70), e);
@@ -307,18 +428,68 @@ fn dialog(app: &mut CadApp, ctx: &egui::Context, name: &str, open: &mut bool) ->
                 if name == "gostcheck"
                     && let Some(findings) = result.get("findings").and_then(Value::as_array)
                 {
+                    if report_stale {
+                        ui.colored_label(
+                            ui.visuals().warn_fg_color,
+                            crate::tl!("The drawing changed after this report. Run the check again before navigating to findings; JSON export always runs a fresh check."),
+                        );
+                    }
+                    if let (Some(errors), Some(warnings)) = (result["errors"].as_u64(), result["warnings"].as_u64()) {
+                        ui.label(crate::tf!("Errors: {errors}; warnings: {warnings}", errors = errors, warnings = warnings));
+                    }
+                    if result["findingsTruncated"].as_bool() == Some(true) {
+                        ui.colored_label(
+                            ui.visuals().warn_fg_color,
+                            crate::tl!("Inspection is incomplete: analysis or report limits were reached. Review the unchecked geometry manually."),
+                        );
+                    }
                     for (index, finding) in findings.iter().enumerate() {
                         ui.push_id(index, |ui| {
                             ui.group(|ui| {
-                                ui.label(format!("{} · {}", finding["severity"].as_str().unwrap_or(""), finding["code"].as_str().unwrap_or("")));
-                                ui.label(finding["message"].as_str().unwrap_or(""));
+                                let severity = finding["severity"].as_str().unwrap_or("");
+                                let severity = match severity {
+                                    "error" => crate::tl!("Error"),
+                                    "warning" => crate::tl!("Warning"),
+                                    "info" => crate::tl!("Information"),
+                                    _ => severity,
+                                };
+                                ui.label(format!("{} · {}", severity, finding["code"].as_str().unwrap_or("")));
+                                ui.label(crate::i18n::t(finding["message"].as_str().unwrap_or("")));
+                                if let Some(location) = finding["location"].as_str() {
+                                    ui.label(location);
+                                }
+                                ui.collapsing(crate::tl!("Details"), |ui| {
+                                    if let Ok(details) = serde_json::to_string_pretty(finding) {
+                                        ui.add(egui::Label::new(egui::RichText::new(details).monospace()).wrap());
+                                    }
+                                });
                                 if finding.get("handles").and_then(Value::as_array).is_some_and(|a| !a.is_empty())
-                                    && ui.button(crate::tl!("Show finding")).clicked()
+                                    && ui.add_enabled(!report_stale, egui::Button::new(crate::tl!("Show finding"))).clicked()
                                 {
                                     action = Some(("gost.check.show", json!({"space":finding["space"],"handles":finding["handles"]})));
                                 }
                             });
                         });
+                    }
+                    if let Some(checks) = result["manualChecks"].as_array() {
+                        ui.separator();
+                        ui.heading(crate::tl!("Required manual review"));
+                        for (index, check) in checks.iter().enumerate() {
+                            ui.push_id(("manual", index), |ui| {
+                                ui.group(|ui| {
+                                    let status = match check["status"].as_str().unwrap_or("") {
+                                        "manual" => crate::tl!("Manual review"),
+                                        "unverified" => crate::tl!("Not verified"),
+                                        other => other,
+                                    };
+                                    ui.label(format!("{} · {}", status, check["code"].as_str().unwrap_or("")));
+                                    ui.label(crate::i18n::t(check["message"].as_str().unwrap_or("")));
+                                });
+                            });
+                        }
+                    }
+                    if let Some(message) = result["message"].as_str() {
+                        ui.label(crate::i18n::t(message));
                     }
                 }
                 if let Ok(t) = serde_json::to_string_pretty(result) {
@@ -334,9 +505,13 @@ fn dialog(app: &mut CadApp, ctx: &egui::Context, name: &str, open: &mut bool) ->
     if let Some((cmd, params)) = action {
         match app.run(cmd, params) {
             Ok(v) => {
-                if cmd != "gost.check.show" {
+                if cmd == "gost.check.export" {
+                    st.result = Some(v["report"].clone());
+                } else if cmd != "gost.check.show" {
                     st.result = Some(v);
                 }
+                // Navigation changes selection/view revision, not the inspected geometry.
+                st.revision = app.session.state().map_or(0, |s| s.revision);
                 st.error = None;
                 // Keep the sheet report visible: it includes limitations and font warnings.
             }
@@ -344,6 +519,7 @@ fn dialog(app: &mut CadApp, ctx: &egui::Context, name: &str, open: &mut bool) ->
         }
     }
     set_temp(ctx, &key, st);
+    set_temp(ctx, "gost_report_path", report_path);
     if close {
         *open = false;
     }
@@ -375,5 +551,36 @@ mod tests {
             assert_eq!(first["fields"][tag], format!("Значение {tag}"));
         }
         assert_eq!(initial(&mut app).automatic_continuation, Some(true));
+    }
+
+    #[test]
+    fn text_first_sheet_creation_exposes_editable_text_document_fields() {
+        let mut app = CadApp::new(cadcraft_engine::Session::new(), crate::Services::default());
+        let mut st = initial(&mut app);
+        st.layout = "Записка".into();
+        st.automatic = false;
+        st.form = "2".into();
+        for (tag, value) in &mut st.fields {
+            *value = match *tag {
+                "TITLE" => "Пояснительная записка",
+                "DESIGNATION" => "АБВГ.001 ПЗ",
+                "SHEETS" => "3",
+                "MATERIAL" | "MASS" | "SCALE" => "не для формы 2",
+                _ => "",
+            }
+            .into();
+        }
+        let result = app.run("gost.sheet", sheet_params(&st, false)).unwrap();
+        assert_eq!(result["form"], "2");
+        let report = app.run("gost.document", json!({})).unwrap();
+        let sheet = report["sheets"].as_array().unwrap().iter().find(|s| s["layout"] == "Записка").unwrap();
+        assert_eq!(sheet["form"], "2");
+        assert_eq!(sheet["automatic"], false);
+        assert_eq!(sheet["fields"]["TITLE"], "Пояснительная записка");
+        assert_eq!(sheet["fields"]["SHEETS"], "3");
+        for tag in ["MATERIAL", "MASS", "SCALE", "DESIGNATION_TOP"] {
+            assert!(sheet["fields"].get(tag).is_none());
+        }
+        assert_eq!(initial(&mut app).automatic_continuation, Some(false));
     }
 }

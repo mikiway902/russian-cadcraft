@@ -9,6 +9,7 @@ fn request() -> SectionRequest {
         direction: [0.0, 0.0, -3.0],
         up: [0.0, 1.0, 0.0],
         symmetry_axis: None,
+        restore_axial_cavities: false,
         exclude_bodies: Vec::new(),
     }
 }
@@ -20,7 +21,7 @@ fn line(a: [f64; 2], b: [f64; 2]) -> Value {
 }
 fn fixture() -> Value {
     json!({
-        "protocol":"cadcraft-section/2","source":{"sha256":SHA,"bytes":42},
+        "protocol":"cadcraft-section/3","source":{"sha256":SHA,"bytes":42},
         "units":{"length":"mm","area":"mm2","volume":"mm3","angle":"radian","coordinate_system":"right_handed_z_up"},
         "scale":1,"basis":{"x":[1,0,0],"y":[0,1,0],"direction":[0,0,-1]},
         "quality":{"unsupported_faces":0,"uncertain_pieces":0,"bounded_pieces":0,"sampled_pieces":0,
@@ -34,10 +35,11 @@ fn fixture() -> Value {
             "topology_identity":"section_result_local_only","cap_coordinates":"world_origin_screen_mm_same_basis_and_scale_as_drawing",
             "cap_contract":"outer_ccw_holes_cw_exact_segments_no_polygonization_no_paper_hatch_spacing",
             "atomicity":"all_selected_bodies_and_caps_or_error_source_snapshot_unchanged",
-            "symmetry":null,
+            "symmetry":null,"axis_span_mm":null,"outlines":[],
             "bodies":[{"source_body":0,"source_placement":0,"result_body":0,"status":"cut",
                 "topology":{"faces":4,"edges":4,"vertices":4,"shells":1}}],
             "caps":[{"source_body":0,"source_placement":0,"result_body":0,"face":3,
+                "outline_omissions":[],
                 "region":{"outer":{"segs":[circle(5.0,TAU)]},"holes":[{"segs":[circle(1.0,-TAU)]}]},
                 "provenance":{"kind":"half_space_boolean_history","operands":["original_source_body","half_space_tool"],
                     "face_origins":[{"Face":{"operand":0,"face":0}},{"Face":{"operand":1,"face":0}}],"change":"Merged",
@@ -133,6 +135,7 @@ fn tiny_lines_are_not_omitted_and_native_tolerance_is_not_a_repair() -> Result<(
 fn malformed_mapping_contract_and_winding_refuse_the_entire_result() {
     let mutations: &[(&str, Value)] = &[
         ("/protocol", json!("cadcraft-section/1")),
+        ("/protocol", json!("cadcraft-section/2")),
         ("/source/bytes", json!(43)),
         ("/section/plane/normal", json!([0, 0, 2])),
         ("/basis/x", json!([-1, 0, 0])),
@@ -261,6 +264,7 @@ fn symmetry_classification_keeps_native_material_and_raw_hlr() -> Result<(), Err
             value["section"]["caps"][0]["region"]["holes"][0]["segs"][0]["center"] = json!([2, 0]);
         }
         value["section"]["symmetry"] = symmetry_report(symmetric);
+        value["section"]["axis_span_mm"] = json!([-5, 5]);
         value["quality"]["analytic_complete"] = json!(false);
         value["quality"]["uncertain_pieces"] = json!(1);
         value["drawing"]["lines"][0]["pieces"][0]["visibility"] = json!("uncertain");
@@ -316,6 +320,7 @@ fn symmetry_reports_are_required_strict_and_request_bound() {
     for (path, replacement) in mutations {
         let mut value = fixture();
         value["section"]["symmetry"] = symmetry_report(true);
+        value["section"]["axis_span_mm"] = json!([-5, 5]);
         *value.pointer_mut(path).expect("symmetry fixture path") = replacement;
         assert!(decode(&value, &query, SHA, 42, &[1]).is_err(), "accepted malformed {path}");
     }
@@ -326,11 +331,13 @@ fn symmetry_reports_are_required_strict_and_request_bound() {
     for field in ["axis", "center", "symmetric", "tolerance_mm"] {
         let mut value = fixture();
         value["section"]["symmetry"] = symmetry_report(true);
+        value["section"]["axis_span_mm"] = json!([-5, 5]);
         value["section"]["symmetry"].as_object_mut().expect("report object").remove(field);
         assert!(decode(&value, &query, SHA, 42, &[1]).is_err(), "accepted missing {field}");
     }
     let mut value = fixture();
     value["section"]["symmetry"] = symmetry_report(true);
+    value["section"]["axis_span_mm"] = json!([-5, 5]);
     value["section"]["symmetry"]["extra"] = json!(true);
     assert!(decode(&value, &query, SHA, 42, &[1]).is_err());
     value["section"]["symmetry"] = symmetry_report(true);
@@ -338,10 +345,10 @@ fn symmetry_reports_are_required_strict_and_request_bound() {
 }
 
 #[test]
-fn symmetry_is_null_for_no_intersection_empty_and_multiple_caps() -> Result<(), Error> {
+fn symmetry_is_null_for_no_intersection_empty_and_multiple_source_bodies() -> Result<(), Error> {
     let mut query = request();
     query.symmetry_axis = Some([0.0, 1.0]);
-    for status in ["retained", "removed", "cut"] {
+    for status in ["retained", "removed", "multiple_source_bodies"] {
         let mut value = fixture();
         match status {
             "retained" => {
@@ -357,13 +364,23 @@ fn symmetry_is_null_for_no_intersection_empty_and_multiple_caps() -> Result<(), 
             }
             _ => {
                 let mut second = value["section"]["caps"][0].clone();
-                second["face"] = json!(2);
+                second["source_body"] = json!(1);
+                second["source_placement"] = json!(1);
+                second["result_body"] = json!(1);
                 value["section"]["caps"].as_array_mut().expect("caps array").push(second);
+                let mut body = value["section"]["bodies"][0].clone();
+                body["source_body"] = json!(1);
+                body["source_placement"] = json!(1);
+                body["result_body"] = json!(1);
+                value["section"]["bodies"].as_array_mut().expect("bodies array").push(body);
+                value["prepare_reports"] = json!([{}, {}]);
             }
         }
-        assert!(decode(&value, &query, SHA, 42, &[1])?.symmetry.is_none());
+        let faces: &[usize] = if status == "multiple_source_bodies" { &[1, 1] } else { &[1] };
+        assert!(decode(&value, &query, SHA, 42, faces)?.symmetry.is_none());
         value["section"]["symmetry"] = symmetry_report(true);
-        assert!(decode(&value, &query, SHA, 42, &[1]).is_err(), "accepted spurious {status} report");
+        value["section"]["axis_span_mm"] = json!([-5, 5]);
+        assert!(decode(&value, &query, SHA, 42, faces).is_err(), "accepted spurious {status} report");
     }
     Ok(())
 }
@@ -381,6 +398,7 @@ fn symmetry_axis_rejects_nonfinite_and_nonunit_before_serialization() -> Result<
     validate_request(&query)?;
     let mut value = fixture();
     value["section"]["symmetry"] = json!({"axis":[0.6,0.8],"center":[0,0],"symmetric":true,"tolerance_mm":1e-6});
+    value["section"]["axis_span_mm"] = json!([-5, 5]);
     assert_eq!(decode(&value, &query, SHA, 42, &[1])?.symmetry.expect("requested report").axis, [0.6, 0.8]);
     Ok(())
 }
@@ -396,6 +414,7 @@ fn symmetry_center_uses_native_bounds_including_negative_weight_conics() -> Resu
         {"type":"conic","a":[-1,0],"apex":[0,1],"b":[1,0],"w":-0.5},
         line([1.0,0.0],[-1.0,0.0])]},"holes":[]});
     value["section"]["symmetry"] = json!({"axis":[0,1],"center":[0,-0.5],"symmetric":true,"tolerance_mm":1e-9});
+    value["section"]["axis_span_mm"] = json!([-1, 0]);
     let decoded = decode(&value, &query, SHA, 42, &[1])?;
     assert_eq!(decoded.symmetry.expect("conic report").center, [0.0, -0.5]);
     let HatchEdge::Spline(s) = &decoded.caps[0].loops[0].edges[0] else {
@@ -436,5 +455,380 @@ fn shared_cap_bounds_refuse_malformed_native_boundaries() -> Result<(), Error> {
     assert!(cap.conservative_bounds().is_none());
     cap.loops.clear();
     assert!(cap.conservative_bounds().is_none());
+    Ok(())
+}
+
+fn restoration_request() -> SectionRequest {
+    SectionRequest { restore_axial_cavities: true, ..request() }
+}
+
+fn outline(segs: Value, closed: bool) -> Value {
+    json!({"source_body":0,"source_placement":0,"result_body":0,"source_face":0,"component":0,
+        "closed":closed,"segs":segs,"provenance":{"kind":"native_axial_cavity_entry_restore",
+            "entry_faces":[0],"selected_entry_loops":1,"retained_inner_loops":0,"planar_read_tolerance_mm":1e-8,
+            "curve_contract":"upstream_exact_native_planar_read_with_reported_recognition_tolerance_not_symbolic_certificate"}})
+}
+
+fn restored_fixture() -> Value {
+    let mut value = fixture();
+    value["section"]["outlines"] = json!([outline(json!([circle(8.0, TAU)]), true)]);
+    value["section"]["caps"][0]["outline_omissions"] = json!([{"loop":0,"start":0,"end":1,"outline":0}]);
+    value
+}
+
+fn decode_restored(value: &Value) -> Result<Section, Error> {
+    decode(value, &restoration_request(), SHA, 42, &[1])
+}
+
+#[test]
+fn restored_contours_and_omissions_preserve_material_holes_and_raw_hlr() -> Result<(), Error> {
+    let original = decode_fixture(&fixture())?;
+    let value = restored_fixture();
+    let decoded = decode_restored(&value)?;
+    assert_eq!(decoded.caps[0].loops, original.caps[0].loops);
+    assert_eq!(decoded.caps[0].provenance, original.caps[0].provenance);
+    assert_eq!(decoded.projection, original.projection);
+    assert_eq!(decoded.outlines.len(), 1);
+    let restored = &decoded.outlines[0];
+    assert!(restored.closed);
+    assert_eq!((restored.source_body, restored.source_placement, restored.result_body, restored.source_face, restored.component), (0, 0, 0, 0, 0));
+    assert_eq!(restored.provenance, value["section"]["outlines"][0]["provenance"]);
+    assert_eq!(decoded.caps[0].outline_omissions, vec![SectionOutlineOmission { loop_index: 0, start: 0, end: 1, outline: 0 }]);
+    let HatchEdge::Segment(Segment::Arc { arc, ccw }) = &restored.edges[0] else {
+        return Err(invalid("expected restored native circle"));
+    };
+    assert!(*ccw);
+    assert_eq!(arc.radius, 8.0);
+    assert_eq!(arc.start, 0.25);
+    assert_eq!(arc.sweep(), TAU);
+    assert_eq!(decoded.conservative_bounds(), restored.conservative_bounds());
+    Ok(())
+}
+
+#[test]
+fn open_restored_chains_keep_native_curves_without_area_or_winding_repair() -> Result<(), Error> {
+    let chains = [
+        json!([line([-7.0, 0.0], [7.0, 0.0])]),
+        json!([{"type":"conic","a":[-2,0],"apex":[0,1],"b":[2,0],"w":-0.5}, line([2.0,0.0],[3.0,0.0])]),
+        json!([{"type":"cubic","p0":[0,0],"p1":[0,1],"p2":[1,1],"p3":[1,0]}]),
+        json!([{"type":"bezier","n":4,"p":[[0,0],[0,1],[1,1],[2,1],[2,0],[0,0],[0,0],[0,0],[0,0],[0,0]]}]),
+    ];
+    for segs in chains {
+        let mut value = restored_fixture();
+        value["section"]["outlines"][0] = outline(segs.clone(), false);
+        let decoded = decode_restored(&value)?;
+        assert_eq!(decoded.outlines[0].edges.len(), segs.as_array().expect("segments").len());
+        assert!(!decoded.outlines[0].closed);
+        assert!(decoded.outlines[0].conservative_bounds().is_some());
+        if segs[0]["type"] == "conic" {
+            let HatchEdge::Spline(spline) = &decoded.outlines[0].edges[0] else {
+                return Err(invalid("native outline conic"));
+            };
+            assert_eq!(spline.weights, vec![1.0, -0.5, 1.0]);
+            assert_eq!(spline.control, vec![Vec2::new(-2.0, 0.0), Vec2::new(0.0, 1.0), Vec2::new(2.0, 0.0)]);
+        }
+        value["section"]["outlines"][0]["closed"] = json!(true);
+        assert!(decode_restored(&value).is_err(), "open chain accepted as closed");
+    }
+    let mut value = restored_fixture();
+    value["section"]["outlines"][0]["closed"] = json!(false);
+    assert!(decode_restored(&value).is_err(), "full circle accepted as open");
+    value["section"]["outlines"][0] = outline(json!([line([0.0, 0.0], [1.0, 0.0]), line([2.0, 0.0], [3.0, 0.0])]), false);
+    assert!(decode_restored(&value).is_err(), "disconnected chain accepted");
+    Ok(())
+}
+
+#[test]
+fn restoration_records_are_mandatory_strict_original_face_and_request_bound() -> Result<(), Error> {
+    let mutations = [
+        ("/section/outlines/0/source_body", json!(1)),
+        ("/section/outlines/0/source_placement", json!(1)),
+        ("/section/outlines/0/result_body", json!(1)),
+        ("/section/outlines/0/source_face", json!(1)),
+        ("/section/outlines/0/component", json!(1)),
+        ("/section/outlines/0/closed", json!("true")),
+        ("/section/outlines/0/segs", json!([])),
+        ("/section/outlines/0/segs/0/radius", json!(1_000_001)),
+        ("/section/outlines/0/provenance/kind", json!("guessed")),
+        ("/section/outlines/0/provenance/entry_faces", json!([])),
+        ("/section/outlines/0/provenance/entry_faces", json!([1])),
+        ("/section/outlines/0/provenance/entry_faces", json!([0, 0])),
+        ("/section/outlines/0/provenance/selected_entry_loops", json!(0)),
+        ("/section/outlines/0/provenance/retained_inner_loops", json!(-1)),
+        ("/section/outlines/0/provenance/planar_read_tolerance_mm", json!(0)),
+        ("/section/outlines/0/provenance/planar_read_tolerance_mm", json!(0.001001)),
+        ("/section/outlines/0/provenance/curve_contract", json!("sampled")),
+    ];
+    for (path, replacement) in mutations {
+        let mut value = restored_fixture();
+        *value.pointer_mut(path).expect("restoration fixture path") = replacement;
+        assert!(decode_restored(&value).is_err(), "accepted malformed {path}");
+    }
+    for path in [
+        "",
+        "/section",
+        "/section/caps/0",
+        "/section/outlines/0",
+        "/section/outlines/0/provenance",
+        "/section/outlines/0/segs/0",
+        "/section/caps/0/outline_omissions/0",
+    ] {
+        let mut value = restored_fixture();
+        value.pointer_mut(path).expect("record").as_object_mut().expect("object").insert("unknown".into(), json!(true));
+        assert!(decode_restored(&value).is_err(), "accepted unknown key at {path}");
+    }
+    for (path, key) in [("/section", "outlines"), ("/section/caps/0", "outline_omissions")] {
+        let mut value = fixture();
+        value.pointer_mut(path).expect("record").as_object_mut().expect("object").remove(key);
+        assert!(decode_fixture(&value).is_err(), "accepted missing {key}");
+    }
+    assert!(decode_fixture(&restored_fixture()).is_err(), "accepted unrequested contours");
+    let mut only_omission = restored_fixture();
+    only_omission["section"]["outlines"] = json!([]);
+    assert!(decode_fixture(&only_omission).is_err(), "accepted unrequested omissions");
+    let mut only_outline = restored_fixture();
+    only_outline["section"]["caps"][0]["outline_omissions"] = json!([]);
+    assert!(decode_restored(&only_outline).is_err(), "accepted floating contour");
+    let mut bounded = restored_fixture();
+    bounded["section"]["outlines"][0]["source_face"] = json!(4);
+    bounded["section"]["outlines"][0]["provenance"]["entry_faces"] = json!([1, 4]);
+    assert!(decode(&bounded, &restoration_request(), SHA, 42, &[5]).is_ok(), "source face must use source, not cut topology");
+    Ok(())
+}
+
+#[test]
+fn omission_ranges_indices_and_components_are_not_repaired() -> Result<(), Error> {
+    let bad = [
+        json!([{"loop":2,"start":0,"end":1,"outline":0}]),
+        json!([{"loop":0,"start":1,"end":1,"outline":0}]),
+        json!([{"loop":0,"start":1,"end":0,"outline":0}]),
+        json!([{"loop":0,"start":0,"end":2,"outline":0}]),
+        json!([{"loop":0,"start":0,"end":1,"outline":1}]),
+        json!([{"loop":0,"start":0,"end":1,"outline":0},{"loop":0,"start":0,"end":1,"outline":0}]),
+        json!([{"loop":1,"start":0,"end":1,"outline":0},{"loop":0,"start":0,"end":1,"outline":0}]),
+    ];
+    for omissions in bad {
+        let mut value = restored_fixture();
+        value["section"]["caps"][0]["outline_omissions"] = omissions;
+        assert!(decode_restored(&value).is_err(), "accepted invalid omission ranges");
+    }
+    let mut value = restored_fixture();
+    let mut second = value["section"]["outlines"][0].clone();
+    second["component"] = json!(1);
+    value["section"]["outlines"].as_array_mut().expect("outlines").push(second);
+    value["section"]["caps"][0]["outline_omissions"] = json!([
+        {"loop":0,"start":0,"end":1,"outline":0},{"loop":1,"start":0,"end":1,"outline":1}]);
+    assert_eq!(decode_restored(&value)?.outlines.len(), 2);
+    for component in [0, 2] {
+        value["section"]["outlines"][1]["component"] = json!(component);
+        assert!(decode_restored(&value).is_err(), "accepted duplicate/skipped component");
+    }
+    Ok(())
+}
+
+#[test]
+fn native_sheet_difference_keeps_strict_original_source_history() -> Result<(), Error> {
+    let mut value = fixture();
+    value["section"]["caps"][0]["provenance"]["boundary_operation"] = json!("native_coplanar_sheet_difference_from_original_coplanar_faces");
+    assert_eq!(decode_fixture(&value)?.caps[0].loops, decode_fixture(&fixture())?.caps[0].loops);
+    for (path, replacement) in [
+        ("/section/caps/0/provenance/face_origins/0/Face/face", json!(1)),
+        ("/section/caps/0/provenance/excluded_original_coplanar_faces", json!([1])),
+        ("/section/caps/0/provenance/face_origins", json!([])),
+    ] {
+        let mut hostile = value.clone();
+        *hostile.pointer_mut(path).expect("provenance path") = replacement;
+        assert!(decode_fixture(&hostile).is_err());
+    }
+    Ok(())
+}
+
+#[test]
+fn connected_restoration_graph_enables_multi_cap_symmetry_with_combined_bounds() -> Result<(), Error> {
+    let mut value = restored_fixture();
+    let mut second = value["section"]["caps"][0].clone();
+    second["face"] = json!(2);
+    value["section"]["caps"].as_array_mut().expect("caps").push(second);
+    let mut query = restoration_request();
+    query.symmetry_axis = Some([0.0, 1.0]);
+    value["section"]["symmetry"] = json!({"axis":[0,1],"center":[7,0],"symmetric":false,"tolerance_mm":1e-9});
+    value["section"]["axis_span_mm"] = json!([-8, 8]);
+    let decoded = decode(&value, &query, SHA, 42, &[1])?;
+    assert_eq!(decoded.caps.len(), 2);
+    assert_eq!(decoded.symmetry.expect("one logical body report").center, [7.0, 0.0]);
+    assert!(decoded.caps.iter().all(|cap| cap.conservative_bounds().expect("cap bounds").max.x < 7.0));
+    value["section"]["symmetry"] = Value::Null;
+    assert!(decode(&value, &query, SHA, 42, &[1]).is_err(), "one source body must report even with multiple caps");
+    value["section"]["symmetry"] = symmetry_report(true);
+    value["section"]["caps"][1]["outline_omissions"] = json!([]);
+    assert!(decode(&value, &query, SHA, 42, &[1]).is_err(), "unconnected cap must not borrow another cap's contour");
+    value["section"]["caps"][1]["outline_omissions"] = json!([{"loop":0,"start":0,"end":1,"outline":1}]);
+    let mut other = value["section"]["outlines"][0].clone();
+    other["component"] = json!(1);
+    value["section"]["outlines"].as_array_mut().expect("outlines").push(other);
+    assert!(decode(&value, &query, SHA, 42, &[1]).is_err(), "two independent cap/outline pairs are disconnected");
+    let mut raw = fixture();
+    let mut second = raw["section"]["caps"][0].clone();
+    second["face"] = json!(2);
+    raw["section"]["caps"].as_array_mut().expect("caps").push(second);
+    let mut raw_query = request();
+    raw_query.symmetry_axis = Some([0.0, 1.0]);
+    raw["section"]["symmetry"] = symmetry_report(true);
+    raw["section"]["axis_span_mm"] = json!([-5, 5]);
+    assert_eq!(decode(&raw, &raw_query, SHA, 42, &[1])?.caps.len(), 2, "unrequested restoration retains raw multi-cap semantics");
+    Ok(())
+}
+
+#[test]
+fn cross_body_references_and_forged_typed_graphs_refuse() -> Result<(), Error> {
+    let mut value = restored_fixture();
+    let mut body = value["section"]["bodies"][0].clone();
+    body["source_body"] = json!(1);
+    body["source_placement"] = json!(1);
+    body["result_body"] = json!(1);
+    value["section"]["bodies"].as_array_mut().expect("bodies").push(body);
+    let mut cap = value["section"]["caps"][0].clone();
+    cap["source_body"] = json!(1);
+    cap["source_placement"] = json!(1);
+    cap["result_body"] = json!(1);
+    cap["outline_omissions"] = json!([]);
+    value["section"]["caps"].as_array_mut().expect("caps").push(cap);
+    value["prepare_reports"] = json!([{}, {}]);
+    value["section"]["outlines"][0]["source_body"] = json!(1);
+    value["section"]["outlines"][0]["source_placement"] = json!(1);
+    value["section"]["outlines"][0]["result_body"] = json!(1);
+    assert!(decode(&value, &restoration_request(), SHA, 42, &[1, 1]).is_err(), "cross-body omission accepted");
+    let decoded = decode_restored(&restored_fixture())?;
+    assert!(decoded.validate_outline_graph(true).is_ok());
+    assert!(decoded.validate_outline_graph(false).is_err());
+    let mut forged = decoded.clone();
+    forged.outlines[0].source_body = 32;
+    assert!(forged.validate_outline_graph(true).is_err());
+    let mut forged = decoded.clone();
+    forged.outlines[0].component = 1;
+    assert!(forged.validate_outline_graph(true).is_err());
+    let mut forged = decoded.clone();
+    forged.caps[0].outline_omissions[0].end = 2;
+    assert!(forged.validate_outline_graph(true).is_err());
+    let mut forged = decoded.clone();
+    forged.caps[0].outline_omissions[0].outline = usize::MAX;
+    assert!(forged.validate_outline_graph(true).is_err());
+    let mut forged = decoded.clone();
+    forged.caps[0].outline_omissions.clear();
+    assert!(forged.validate_outline_graph(true).is_err());
+    let mut forged = decoded.clone();
+    let mut cap = forged.caps[0].clone();
+    cap.outline_omissions.clear();
+    forged.caps.push(cap);
+    assert!(forged.validate_outline_graph(true).is_err());
+    let mut forged = decoded;
+    forged.bodies[0].source_body = 1;
+    assert!(forged.validate_outline_graph(true).is_err());
+    Ok(())
+}
+
+#[test]
+fn native_caps_outlines_and_hlr_share_preallocation_resource_limits() {
+    let mut value = restored_fixture();
+    value["section"]["caps"][0]["region"]["outer"]["segs"] = Value::Array(vec![circle(5.0, TAU); 5_000]);
+    value["section"]["outlines"][0]["segs"] = Value::Array(vec![circle(8.0, TAU); 5_000]);
+    assert!(matches!(decode_restored(&value), Err(Error::Limit("section native segments"))));
+    let mut value = restored_fixture();
+    value["section"]["outlines"][0]["segs"] = Value::Array(vec![circle(8.0, TAU); 9_998]);
+    value["drawing"]["lines"][0]["pieces"][0]["geometry"] = Value::Array(vec![line([0.0, 0.0], [1.0, 0.0]); 90_001]);
+    assert!(matches!(decode_restored(&value), Err(Error::Limit("aggregate section segments"))));
+    let mut value = restored_fixture();
+    value["section"]["outlines"] = Value::Array(vec![value["section"]["outlines"][0].clone(); MAX_CAP_SEGMENTS]);
+    assert!(matches!(decode_restored(&value), Err(Error::Limit("section native records"))));
+    let mut value = restored_fixture();
+    value["section"]["caps"][0]["outline_omissions"] = Value::Array(vec![json!({"loop":0,"start":0,"end":1,"outline":0}); MAX_CAP_SEGMENTS + 1]);
+    assert!(matches!(decode_restored(&value), Err(Error::Limit("section outline omissions"))));
+}
+
+#[test]
+fn shared_outline_and_section_bounds_keep_negative_conics_and_refuse_malformed_geometry() -> Result<(), Error> {
+    let mut value = restored_fixture();
+    value["section"]["outlines"][0] = outline(json!([{"type":"conic","a":[-1,0],"apex":[0,10],"b":[1,0],"w":-0.5}]), false);
+    let mut query = restoration_request();
+    query.symmetry_axis = Some([0.0, 1.0]);
+    value["section"]["symmetry"] = json!({"axis":[0,1],"center":[0,-9],"symmetric":false,"tolerance_mm":1e-9});
+    value["section"]["axis_span_mm"] = json!([-10, -8]);
+    let decoded = decode(&value, &query, SHA, 42, &[1])?;
+    let bounds = decoded.outlines[0].conservative_bounds().expect("nonpolar conic bounds");
+    assert!(bounds.min.y <= -10.0);
+    assert_eq!(decoded.conservative_bounds().expect("combined bounds").min.y, bounds.min.y);
+    value["section"]["symmetry"]["center"] = json!([0, -10.001]);
+    assert!(decode(&value, &query, SHA, 42, &[1]).is_err());
+    let mut malformed = decoded.clone();
+    let HatchEdge::Spline(spline) = &mut malformed.outlines[0].edges[0] else {
+        return Err(invalid("native outline bounds"));
+    };
+    spline.weights[1] = -1.0;
+    assert!(malformed.outlines[0].conservative_bounds().is_none());
+    assert!(malformed.conservative_bounds().is_none());
+    let mut malformed = decoded.clone();
+    malformed.outlines[0].edges.clear();
+    assert!(malformed.conservative_bounds().is_none());
+    let mut empty = decoded;
+    empty.outlines.clear();
+    empty.caps.clear();
+    assert!(empty.conservative_bounds().is_none());
+    Ok(())
+}
+
+#[test]
+fn tiny_open_native_lines_are_not_false_closed_by_planar_read_tolerance() -> Result<(), Error> {
+    let mut value = restored_fixture();
+    value["section"]["outlines"][0] = outline(json!([line([0.0, 0.0], [1e-12, 0.0])]), false);
+    value["section"]["outlines"][0]["provenance"]["planar_read_tolerance_mm"] = json!(1e-4);
+    let decoded = decode_restored(&value)?;
+    let HatchEdge::Segment(Segment::Line(segment)) = &decoded.outlines[0].edges[0] else {
+        return Err(invalid("tiny open native line"));
+    };
+    assert_eq!(segment.a, Vec2::ZERO);
+    assert_eq!(segment.b, Vec2::new(1e-12, 0.0));
+    assert!(!decoded.outlines[0].closed);
+    value["section"]["outlines"][0]["segs"] = json!([line([0.0, 0.0], [1.0, 0.0]), line([1.0, 0.0], [0.0, 0.0])]);
+    assert!(decode_restored(&value).is_err(), "exactly closed chain cannot claim open topology");
+    Ok(())
+}
+
+#[test]
+fn native_axis_span_is_mandatory_symmetry_bound_finite_and_request_bound() -> Result<(), Error> {
+    let mut query = request();
+    query.symmetry_axis = Some([0.0, 1.0]);
+    let mut value = fixture();
+    value["section"]["symmetry"] = symmetry_report(true);
+    value["section"]["axis_span_mm"] = json!([-5, 5]);
+    assert_eq!(decode(&value, &query, SHA, 42, &[1])?.axis_span, Some([-5.0, 5.0]));
+    for span in [
+        Value::Null,
+        json!([]),
+        json!([-5]),
+        json!([-5, 5, 0]),
+        json!([null, 5]),
+        json!([5, -5]),
+        json!([0, 0]),
+        json!([-4, 5]),
+        json!([-5.001, 5.001]),
+        json!([-1e100, 1e100]),
+    ] {
+        let mut hostile = value.clone();
+        hostile["section"]["axis_span_mm"] = span;
+        assert!(decode(&hostile, &query, SHA, 42, &[1]).is_err(), "accepted hostile axis span");
+    }
+    let mut missing = value.clone();
+    missing["section"].as_object_mut().expect("section").remove("axis_span_mm");
+    assert!(decode(&missing, &query, SHA, 42, &[1]).is_err());
+    let mut unrequested = fixture();
+    unrequested["section"]["axis_span_mm"] = json!([-5, 5]);
+    assert!(decode_fixture(&unrequested).is_err(), "accepted span without symmetry");
+    unrequested["section"]["axis_span_mm"] = Value::Null;
+    assert_eq!(decode_fixture(&unrequested)?.axis_span, None);
+    // AABB projection is conservative, not the native length: preserve the supplied
+    // directional span instead of recomputing an overlong oblique axis from its corners.
+    query.symmetry_axis = Some([0.6, 0.8]);
+    value["section"]["symmetry"]["axis"] = json!([0.6, 0.8]);
+    assert_eq!(decode(&value, &query, SHA, 42, &[1])?.axis_span, Some([-5.0, 5.0]));
     Ok(())
 }

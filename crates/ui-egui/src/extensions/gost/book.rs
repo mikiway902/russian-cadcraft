@@ -1,5 +1,5 @@
 //! Book properties edit the same authoritative engine records used by CLI/MCP.
-use super::Editor;
+use super::{Editor, form_selector, sheet_formats};
 use crate::CadApp;
 use crate::managers::{Action, no_drawing, set_temp, temp};
 use egui::vec2;
@@ -14,6 +14,7 @@ struct State {
     format: String,
     landscape: bool,
     automatic: bool,
+    form: String,
     common: BTreeMap<String, String>,
     local: BTreeMap<String, String>,
     error: Option<String>,
@@ -29,6 +30,7 @@ fn selected(st: &mut State) {
         st.format = sheet["format"].as_str().unwrap_or("A4").into();
         st.landscape = sheet["landscape"].as_bool().unwrap_or(false);
         st.automatic = sheet["automatic"].as_bool().unwrap_or(true);
+        st.form = sheet["form"].as_str().unwrap_or("1").into();
         st.local = read_fields(&sheet["fields"]);
     }
 }
@@ -50,20 +52,20 @@ fn refresh(app: &mut CadApp, st: &mut State) {
     }
 }
 fn label(tag: &str) -> String {
-    if let Some(role) = tag.strip_suffix("_SIGNATURE") {
-        return format!("{} · {}", label(role), crate::tl!("Signature"));
-    }
-    if let Some(role) = tag.strip_suffix("_DATE") {
-        return format!("{} · {}", label(role), crate::tl!("Date"));
-    }
     if let Some(rest) = tag.strip_prefix("REV")
         && let Some((number, field)) = rest.split_once('_')
     {
         return format!("{} {} · {}", crate::tl!("Revision"), number, label(field));
     }
+    if let Some(role) = tag.strip_suffix("_SIGNATURE").filter(|_| !matches!(tag, "INVENTORY_SIGNATURE" | "DUPLICATE_SIGNATURE")) {
+        return format!("{} · {}", label(role), crate::tl!("Signature"));
+    }
+    if let Some(role) = tag.strip_suffix("_DATE") {
+        return format!("{} · {}", label(role), crate::tl!("Date"));
+    }
     match tag {
         "DESIGNATION" => crate::tl!("Designation"),
-        "TITLE" => crate::tl!("Title"),
+        "TITLE" => crate::tl!("Drawing title"),
         "MATERIAL" => crate::tl!("Material"),
         "MASS" => crate::tl!("Mass"),
         "ORG" => crate::tl!("Organization"),
@@ -75,6 +77,7 @@ fn label(tag: &str) -> String {
         "SCALE" => crate::tl!("Scale"),
         "TECH_CONTROL" => crate::tl!("Technical control"),
         "EXTRA_ROLE" => crate::tl!("Additional approver"),
+        "EXTRA_ROLE_LABEL" => crate::tl!("Additional approver role"),
         "INVENTORY" => crate::tl!("Original inventory number"),
         "DUPLICATE_INVENTORY" => crate::tl!("Duplicate inventory number"),
         "REPLACES_INVENTORY" => crate::tl!("Replaces inventory number"),
@@ -86,6 +89,7 @@ fn label(tag: &str) -> String {
         "LITERA3" => crate::tl!("Document letter 3"),
         "CHANGE" => crate::tl!("Change"),
         "SHEET" => crate::tl!("Sheet"),
+        "SHEETS" => crate::tl!("Number of sheets"),
         "DOCUMENT" => crate::tl!("Document number"),
         "SIGNATURE" => crate::tl!("Signature"),
         "DATE" => crate::tl!("Date"),
@@ -113,6 +117,7 @@ fn editor_state(app: &mut CadApp, ctx: &egui::Context, name: &str) -> Option<(St
                 format: "A4".into(),
                 landscape: false,
                 automatic: true,
+                form: "1".into(),
                 common: BTreeMap::new(),
                 local: BTreeMap::new(),
                 error: None,
@@ -136,6 +141,26 @@ fn editor_state(app: &mut CadApp, ctx: &egui::Context, name: &str) -> Option<(St
         editor.accept(revision, &st);
     }
     Some((st, editor))
+}
+
+fn sheet_params(st: &State) -> Value {
+    let fields: BTreeMap<_, _> = st
+        .local
+        .iter()
+        .filter(|(k, _)| {
+            k.as_str() == "SCALE"
+                || k.starts_with("REV")
+                || k.contains("INVENTORY")
+                || k.as_str() == "COPIED_BY"
+                || (!st.automatic && k.as_str() != "FORMAT")
+        })
+        .map(|(k, v)| (k.clone(), v.clone()))
+        .collect();
+    let mut params = json!({"layout":st.selected,"format":st.format,"landscape":st.landscape,"automatic":st.automatic,"fields":fields});
+    if !st.automatic {
+        params["form"] = json!(st.form);
+    }
+    params
 }
 
 pub(super) fn dialog(app: &mut CadApp, ctx: &egui::Context, name: &str, open: &mut bool) -> Action {
@@ -165,6 +190,7 @@ pub(super) fn dialog(app: &mut CadApp, ctx: &egui::Context, name: &str, open: &m
                     action = Some(("gost.document", json!({"fields":st.common})));
                 }
             } else {
+                let formats = sheet_formats(app, ctx);
                 let old = st.selected.clone();
                 craft_ui::ComboBox::from_id_salt("gost_existing_sheet").selected_text(&st.selected).show_ui(ui, |ui| {
                     if let Some(sheets) = st.report["sheets"].as_array() {
@@ -186,27 +212,41 @@ pub(super) fn dialog(app: &mut CadApp, ctx: &egui::Context, name: &str, open: &m
                 }
                 ui.horizontal(|ui| {
                     ui.label(crate::tl!("Paper format"));
-                    craft_ui::ComboBox::from_id_salt("gost_existing_format").selected_text(&st.format).show_ui(ui, |ui| {
-                        for f in ["A4", "A3", "A2", "A1", "A0"] {
-                            ui.selectable_value(&mut st.format, f.into(), f);
-                        }
+                    ui.add_enabled_ui(formats.is_ok(), |ui| {
+                        craft_ui::ComboBox::from_id_salt("gost_existing_format").selected_text(&st.format).show_ui(ui, |ui| {
+                            if let Ok(formats) = formats.as_ref() {
+                                for f in formats {
+                                    if ui.selectable_label(st.format == f.format, &f.format).clicked() {
+                                        st.format.clone_from(&f.format);
+                                    }
+                                }
+                            }
+                        });
                     });
                     if st.format == "A4" {
                         st.landscape = false;
                     }
-                    ui.add_enabled_ui(st.format != "A4", |ui| {
+                    let landscape_allowed = st.format != "A4"
+                        && formats.as_ref().as_ref().is_ok_and(|formats| formats.iter().any(|f| f.format == st.format && f.landscape_allowed));
+                    ui.add_enabled_ui(landscape_allowed, |ui| {
                         ui.checkbox(&mut st.landscape, crate::tl!("Landscape"));
                     });
                 });
+                if let Err(e) = formats.as_ref() {
+                    ui.colored_label(ui.visuals().error_fg_color, e);
+                }
                 ui.checkbox(&mut st.automatic, crate::tl!("Automatic drawing-book sheet"));
                 ui.label(crate::tl!("Turning automatic mode off makes this an independent sheet, excluded from book numbering."));
+                ui.add_enabled_ui(!st.automatic, |ui| {
+                    form_selector(ui, "gost_existing_form", &mut st.form);
+                });
                 egui::Grid::new("gost_local_fields").num_columns(2).show(ui, |ui| {
                     for (tag, value) in &mut st.local {
                         let local = tag == "SCALE"
                             || tag.starts_with("REV")
                             || tag.contains("INVENTORY")
                             || tag == "COPIED_BY"
-                            || (!st.automatic && matches!(tag.as_str(), "SHEET" | "SHEETS"));
+                            || (!st.automatic && tag != "FORMAT");
                         if !local {
                             continue;
                         }
@@ -215,23 +255,8 @@ pub(super) fn dialog(app: &mut CadApp, ctx: &egui::Context, name: &str, open: &m
                         ui.end_row();
                     }
                 });
-                if ui.add_enabled(!editor.conflict, egui::Button::new(crate::tl!("Apply sheet properties"))).clicked() {
-                    let fields: BTreeMap<_, _> = st
-                        .local
-                        .iter()
-                        .filter(|(k, _)| {
-                            k.as_str() == "SCALE"
-                                || k.starts_with("REV")
-                                || k.contains("INVENTORY")
-                                || k.as_str() == "COPIED_BY"
-                                || (!st.automatic && matches!(k.as_str(), "SHEET" | "SHEETS"))
-                        })
-                        .map(|(k, v)| (k.clone(), v.clone()))
-                        .collect();
-                    action = Some((
-                        "gost.sheet.set",
-                        json!({"layout":st.selected,"format":st.format,"landscape":st.landscape,"automatic":st.automatic,"fields":fields}),
-                    ));
+                if ui.add_enabled(!editor.conflict && formats.is_ok(), egui::Button::new(crate::tl!("Apply sheet properties"))).clicked() {
+                    action = Some(("gost.sheet.set", sheet_params(&st)));
                 }
                 ui.horizontal(|ui| {
                     if ui.button(crate::tl!("Show sheet")).clicked() {
@@ -346,5 +371,41 @@ mod tests {
         assert!(editor.conflict);
         assert_eq!(st.selected, "Лист Б");
         assert_eq!(st.local["SCALE"], "1:5");
+    }
+
+    #[test]
+    fn independent_text_form_edits_and_form_changes_reach_native_sheet_geometry() {
+        let mut app = CadApp::new(cadcraft_engine::Session::new(), crate::Services::default());
+        app.run("gost.sheet", json!({"layout":"Text","form":"2","fields":{"TITLE":"Записка","SHEETS":"3"}})).unwrap();
+        let ctx = egui::Context::default();
+        let (mut st, _) = editor_state(&mut app, &ctx, "gostsheetproperties").unwrap();
+        assert_eq!(st.form, "2");
+        assert!(!st.automatic);
+        st.local.insert("TITLE".into(), "Новая записка".into());
+        st.local.insert("SHEETS".into(), "4".into());
+        st.format = "A3".into();
+        st.landscape = true;
+        app.run("gost.sheet.set", sheet_params(&st)).unwrap();
+        refresh(&mut app, &mut st);
+        assert_eq!(st.form, "2");
+        assert_eq!(st.local["TITLE"], "Новая записка");
+        assert_eq!(st.local["SHEETS"], "4");
+        assert!(!st.local.contains_key("DESIGNATION_TOP"));
+        st.form = "2a".into();
+        app.run("gost.sheet.set", sheet_params(&st)).unwrap();
+        refresh(&mut app, &mut st);
+        assert_eq!(st.form, "2a");
+        assert!(!st.local.contains_key("TITLE"));
+        st.form = "2".into();
+        app.run("gost.sheet.set", sheet_params(&st)).unwrap();
+        refresh(&mut app, &mut st);
+        assert_eq!(st.form, "2");
+        assert_eq!(st.local["TITLE"], "Новая записка");
+        app.session.undo().unwrap();
+        refresh(&mut app, &mut st);
+        assert_eq!(st.form, "2a");
+        app.session.redo().unwrap();
+        refresh(&mut app, &mut st);
+        assert_eq!(st.form, "2");
     }
 }

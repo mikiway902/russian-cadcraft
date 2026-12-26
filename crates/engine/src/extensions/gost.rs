@@ -3,12 +3,16 @@
 pub(super) mod annotations;
 pub(super) mod axes;
 pub(super) mod book;
+mod fasteners;
+mod formats;
 mod marks;
+mod materials;
 mod navigation;
 mod profile;
 mod requirements;
 pub(super) mod sheet;
 pub(super) mod standards;
+mod treatment;
 
 use super::{CommandContext, DrawingPreset, Extension, data};
 use crate::cmd::CommandSpec;
@@ -28,10 +32,14 @@ pub(super) fn specs() -> Vec<CommandSpec> {
     profile::specs()
         .into_iter()
         .chain(standards::specs())
+        .chain(formats::specs())
         .chain(sheet::specs())
         .chain(book::specs())
         .chain(annotations::specs())
         .chain(marks::specs())
+        .chain(materials::specs())
+        .chain(fasteners::specs())
+        .chain(treatment::specs())
         .chain(navigation::specs())
         .chain(requirements::specs())
         .collect()

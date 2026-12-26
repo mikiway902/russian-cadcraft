@@ -284,6 +284,9 @@ pub struct GdtTol {
     pub value: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub material: Option<String>,
+    /// Projected-zone modifier belonging to this tolerance compartment.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub projected: bool,
 }
 
 /// A datum reference: the letter(s) and an optional material condition.
@@ -355,6 +358,9 @@ pub fn compose_frame(f: &GdtFrame) -> String {
         s.push_str(&escape(t.value.trim()));
         if let Some(m) = material(&t.material) {
             s.push_str(&sym(m));
+        }
+        if t.projected {
+            s.push_str(&sym(GdtSymbol::Projected));
         }
         if t.value.trim().is_empty() && !t.diameter && material(&t.material).is_none() { String::new() } else { s }
     };
@@ -588,7 +594,7 @@ mod tests {
         let f = GdtFrame {
             lines: vec![GdtLine {
                 symbol: Some(GdtSymbol::Flatness),
-                tol1: Some(GdtTol { diameter: false, value: "0.05".into(), material: None }),
+                tol1: Some(GdtTol { diameter: false, value: "0.05".into(), material: None, projected: false }),
                 tol2: None,
                 datums: vec![GdtDatum { letter: "A".into(), material: Some("L".into()) }],
             }],

@@ -12,6 +12,7 @@ use solidcraft_geom::{
 use solidcraft_kernel::{Body, PlanarPiece, PlanarSpline, history::FaceOrigin, watch};
 use std::{collections::BTreeSet, sync::Arc};
 
+mod contours;
 mod symmetry;
 
 pub(super) const MAX_COORD: f64 = 1_000_000.0;
@@ -44,6 +45,8 @@ struct SectionQuery {
     require_analytic: bool,
     #[serde(default)]
     exclude_bodies: Vec<usize>,
+    #[serde(default)]
+    restore_axial_cavities: bool,
     symmetry_axis: Option<[f64; 2]>,
 }
 
@@ -83,9 +86,14 @@ impl Worker {
         let mut bodies = Vec::with_capacity(model.bodies.len());
         let mut dispositions = Vec::with_capacity(model.bodies.len());
         let mut caps = Vec::new();
-        let mut first_cap = None;
+        let mut outlines = Vec::new();
+        let mut material = Vec::new();
+        let mut material_body = None;
+        let mut material_multiple_bodies = false;
         let mut segments = 0usize;
         let mut topology = 0usize;
+        let mut output_segments = 0usize;
+        let mut output_controls = 0usize;
         for (source_body, source) in model.bodies.iter().enumerate() {
             budget.check()?;
             if excluded.contains(&source_body) {
@@ -126,12 +134,17 @@ impl Worker {
             }
             let result_body = bodies.len();
             let cap_start = caps.len();
+            let outline_start = outlines.len();
+            let mut restored = Vec::new();
             // A box enclosing the entire uncut body cannot extend below this lower support.
             // A body wholly on the kept side merely touches the plane: never hatch its own face.
             let n = kept.normal();
             let half = bounds.size() * 0.5;
             let lowest = kept.height(bounds.center()) - (n.x.abs() * half.x + n.y.abs() * half.y + n.z.abs() * half.z);
             if lowest < -source.body.planar_edges_tolerance() {
+                if request.restore_axial_cavities {
+                    restored = contours::restore(&source.body, &kept, &basis, source_body, result_body, &mut segments, &budget)?;
+                }
                 let history = body.history().filter(|h| h.operands == 2);
                 if let Some(history) = history {
                     history
@@ -149,7 +162,9 @@ impl Worker {
                 for (index, face) in source.body.record().faces.iter().enumerate() {
                     if facing_out_on(&source.body, index, &kept) {
                         original_faces.push(index);
-                        original_regions.push(cap_region(&source.body, &face.loops, &basis, &mut segments, &budget)?);
+                        if !request.restore_axial_cavities {
+                            original_regions.push(cap_region(&source.body, &face.loops, &basis, &mut segments, &budget)?);
+                        }
                     }
                 }
                 for (face_index, face) in record.faces.iter().enumerate() {
@@ -170,22 +185,41 @@ impl Worker {
                     }) {
                         return Err(Error::Geometry(format!("section source body {source_body} cap origin is not a source face or half-space cap")));
                     }
-                    let region = cap_region(&body, &face.loops, &basis, &mut segments, &budget).map_err(|e| match e {
-                        Error::Geometry(why) => Error::Geometry(format!("section source body {source_body} cap face {face_index}: {why}")),
-                        other => other,
-                    })?;
-                    let regions = if original_regions.is_empty() {
-                        vec![region]
+                    let (regions, native_difference) = if request.restore_axial_cavities && !original_faces.is_empty() {
+                        let mut regions = Vec::new();
+                        if let Some((sheet, ancestry)) = contours::subtract(&body, face_index, &source.body, &original_faces, &budget)? {
+                            for f in &sheet.record().faces {
+                                let (region, tags) = cap_region_indexed(&sheet, &f.loops, &basis, &mut segments, &budget, true)?;
+                                let tags = tags.into_iter().map(|r| r.into_iter().map(|e| ancestry.get(e).copied().flatten()).collect()).collect();
+                                regions.push((region, tags));
+                            }
+                        }
+                        (regions, true)
                     } else {
-                        let tolerance = body.planar_edges_tolerance().max(source.body.planar_edges_tolerance());
-                        watch::watching(budget.clone(), || {
-                            solidcraft_kernel::planar_regions_boolean(&[region], &original_regions, solidcraft_kernel::BoolOp::Cut, tolerance)
-                        })
-                        .map_err(|e| Error::Geometry(format!("section cap minus original coplanar faces: {e}")))?
+                        let (region, tags) = cap_region_indexed(&body, &face.loops, &basis, &mut segments, &budget, request.restore_axial_cavities)?;
+                        if original_regions.is_empty() {
+                            (vec![(region, tags.into_iter().map(|r| r.into_iter().map(Some).collect()).collect())], false)
+                        } else {
+                            let tolerance = body.planar_edges_tolerance().max(source.body.planar_edges_tolerance());
+                            let regions = watch::watching(budget.clone(), || {
+                                solidcraft_kernel::planar_regions_boolean(&[region], &original_regions, solidcraft_kernel::BoolOp::Cut, tolerance)
+                            })
+                            .map_err(|e| Error::Geometry(format!("section cap minus original coplanar faces: {e}")))?;
+                            (regions.into_iter().map(|r| (r, Vec::new())).collect(), false)
+                        }
                     };
                     budget.check()?;
-                    for region in regions {
+                    for (region, tags) in regions {
                         for ring in std::iter::once(&region.outer).chain(&region.holes) {
+                            output_segments = output_segments.checked_add(ring.segs.len()).ok_or(Error::Limit("section output segment overflow"))?;
+                            for segment in &ring.segs {
+                                output_controls = output_controls
+                                    .checked_add(super::native_controls(segment))
+                                    .ok_or(Error::Limit("section output control overflow"))?;
+                            }
+                            if output_segments > super::MAX_OUTPUT_SEGMENTS || output_controls > super::MAX_OUTPUT_CONTROLS {
+                                return Err(Error::Limit("section aggregate native geometry"));
+                            }
                             segments = segments.checked_add(ring.segs.len()).ok_or(Error::Limit("section cap segment overflow"))?;
                             if segments > MAX_CAP_SEGMENTS {
                                 return Err(Error::Limit("section cap segments"));
@@ -197,34 +231,55 @@ impl Worker {
                                 segment.check(MAX_COORD).map_err(|why| Error::Geometry(format!("invalid subtracted cap segment: {why}")))?;
                             }
                         }
+                        let omissions = if request.restore_axial_cavities {
+                            contours::omissions(&region, &tags, (&source.body, &body, &tool, &kept), &restored, outline_start, &budget)?
+                        } else {
+                            Vec::new()
+                        };
                         caps.push(json!({"source_body":source_body,"source_placement":source_body,"result_body":result_body,
-                            "face":face_index,"region":region,
+                            "face":face_index,"region":region,"outline_omissions":omissions,
                             "provenance":{"kind":"half_space_boolean_history","operands":["original_source_body","half_space_tool"],
                                 "face_origins":provenance.origins,"change":provenance.change,
                                 "excluded_original_coplanar_faces":original_faces,
-                                "boundary_operation":"exact_planar_difference_from_original_coplanar_faces",
+                                "boundary_operation":if native_difference { "native_coplanar_sheet_difference_from_original_coplanar_faces" } else { "exact_planar_difference_from_original_coplanar_faces" },
                                 "planar_read_tolerance_mm":body.planar_edges_tolerance(),
                                 "curve_contract":"upstream_exact_native_planar_read_with_reported_recognition_tolerance_not_symbolic_certificate",
                                 "topology_identity":"section_result_local_only"}}));
-                        // json! borrows the region for serialization; retain its allocation by
-                        // move only when a single-cap reflection report may still be needed.
-                        if request.symmetry_axis.is_some() && caps.len() == 1 {
-                            first_cap = Some(region);
-                        } else {
-                            first_cap = None;
+                        if request.symmetry_axis.is_some() {
+                            if material_body.replace(source_body).is_some_and(|b| b != source_body) {
+                                material_multiple_bodies = true;
+                            }
+                            material.push(region);
                         }
                     }
                 }
             }
+            if request.restore_axial_cavities {
+                contours::graph(&caps[cap_start..], &restored, outline_start, &budget)?;
+            }
+            for outline in &restored {
+                output_segments = output_segments.checked_add(outline.segs.len()).ok_or(Error::Limit("section output segment overflow"))?;
+                for segment in &outline.segs {
+                    output_controls =
+                        output_controls.checked_add(super::native_controls(segment)).ok_or(Error::Limit("section output control overflow"))?;
+                }
+                if output_segments > super::MAX_OUTPUT_SEGMENTS || output_controls > super::MAX_OUTPUT_CONTROLS {
+                    return Err(Error::Limit("section aggregate native geometry"));
+                }
+            }
+            outlines.extend(restored);
             dispositions.push(json!({"source_body":source_body,"source_placement":source_body,"result_body":result_body,
                 "status":if caps.len() > cap_start { "cut" } else { "retained" },
                 "topology":{"faces":record.faces.len(),"edges":record.edges.len(),"vertices":record.vertices.len(),"shells":record.shells.len()}}));
             bodies.push(LoadedBody { body, closed: true, refused: false });
         }
         budget.check()?;
-        let symmetry = match (request.symmetry_axis, first_cap) {
-            (Some(axis), Some(region)) => Some(symmetry::classify(&region, axis, &budget)?),
-            _ => None,
+        let (symmetry, axis_span_mm) = match request.symmetry_axis {
+            Some(axis) if !material.is_empty() && !material_multiple_bodies => {
+                let (report, span) = symmetry::classify_group(&material, &outlines, axis, &budget)?;
+                (Some(report), Some(span))
+            }
+            _ => (None, None),
         };
         let mut result = projection(
             model,
@@ -236,18 +291,20 @@ impl Worker {
                 require_analytic: request.require_analytic,
             },
             &budget,
+            Some((super::MAX_OUTPUT_SEGMENTS - output_segments, super::MAX_OUTPUT_CONTROLS - output_controls)),
         )
         .map_err(|e| match e {
             Error::Geometry(why) => Error::Geometry(format!("section HLR: {why}")),
             other => other,
         })?;
-        result["protocol"] = json!("cadcraft-section/2");
+        result["protocol"] = json!("cadcraft-section/3");
         result["source_mapping"] = json!(
             "drawing placement/body and edge/face indices are SECTION-RESULT-LOCAL; section.bodies maps result_body to original v1.load source_body/source_placement, including removed/excluded bodies; never use cut indices with v1.references or v1.resolve_point"
         );
         result["section"] = json!({"plane":{"origin":plane.origin,"normal":plane.normal()},
             "kept_side":match request.kept_side { KeptSide::Positive => "positive", KeptSide::Negative => "negative" },
-            "status":if bodies.is_empty() { "empty" } else { "nonempty" },"bodies":dispositions,"caps":caps,"symmetry":symmetry,
+            "status":if bodies.is_empty() { "empty" } else { "nonempty" },"bodies":dispositions,"caps":caps,
+            "outlines":outlines.iter().map(contours::Outline::wire).collect::<Vec<_>>(),"symmetry":symmetry,"axis_span_mm":axis_span_mm,
             "topology_identity":"section_result_local_only",
             "cap_coordinates":"world_origin_screen_mm_same_basis_and_scale_as_drawing",
             "cap_contract":"outer_ccw_holes_cw_exact_segments_no_polygonization_no_paper_hatch_spacing",
@@ -260,6 +317,44 @@ impl Worker {
 fn facing_out_on(body: &Body, face: usize, plane: &Plane) -> bool {
     body.planar_face(face)
         .is_some_and(|on| on.normal().dot(plane.normal()) <= -FACING && plane.height(on.origin).abs() <= body.planar_edges_tolerance())
+}
+
+/// Direct SolidCore queries do not enter the kernel wrapper's Watch scope.
+/// Give them the same aggregate deadline and an explicit cooperative work cap.
+fn native_analysis<T>(budget: &Arc<Budget>, f: impl FnOnce(&solidcore::kernel::CancelToken) -> Result<T, Error>) -> Result<T, Error> {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let token = solidcore::kernel::CancelToken::after_polls(2_000_000);
+    let done = AtomicBool::new(false);
+    struct Finish<'a>(&'a AtomicBool);
+    impl Drop for Finish<'_> {
+        fn drop(&mut self) {
+            self.0.store(true, Ordering::Relaxed);
+        }
+    }
+    budget.check()?;
+    std::thread::scope(|scope| {
+        let cancel = token.clone();
+        let finished = &done;
+        let monitor = scope.spawn(move || {
+            while !finished.load(Ordering::Relaxed) {
+                if budget.check().is_err() {
+                    cancel.cancel();
+                    break;
+                }
+                std::thread::park_timeout(std::time::Duration::from_millis(1));
+            }
+        });
+        let completion = Finish(&done);
+        let result = solidcore_ops::cancel::within(&token, || f(&token));
+        drop(completion);
+        monitor.thread().unpark();
+        monitor.join().map_err(|_| Error::Geometry("section native analysis cancellation monitor failed".into()))?;
+        budget.check()?;
+        if token.is_cancelled() {
+            return Err(Error::Limit("section native analysis work"));
+        }
+        result
+    })
 }
 
 fn cap_segment(segment: Seg2, segs: &mut Vec<Seg2>, count: &mut usize) -> Result<(), Error> {
@@ -326,10 +421,22 @@ fn cap_spline(spline: PlanarSpline, segs: &mut Vec<Seg2>, count: &mut usize, bud
 }
 
 fn cap_region(body: &Body, loops: &[Loop], basis: &Plane, count: &mut usize, budget: &Budget) -> Result<Region2, Error> {
+    Ok(cap_region_indexed(body, loops, basis, count, budget, false)?.0)
+}
+
+fn cap_region_indexed(
+    body: &Body,
+    loops: &[Loop],
+    basis: &Plane,
+    count: &mut usize,
+    budget: &Budget,
+    track_edges: bool,
+) -> Result<(Region2, Vec<Vec<usize>>), Error> {
     if loops.len() > MAX_CAP_SEGMENTS {
         return Err(Error::Limit("section cap loops"));
     }
     let mut rings = Vec::with_capacity(loops.len());
+    let mut ring_edges = if track_edges { Vec::with_capacity(loops.len()) } else { Vec::new() };
     for ring in loops {
         budget.check()?;
         let Loop::Edges { edges } = ring else {
@@ -339,6 +446,7 @@ fn cap_region(body: &Body, loops: &[Loop], basis: &Plane, count: &mut usize, bud
             return Err(Error::Limit("section cap edge uses"));
         }
         let mut segs = Vec::new();
+        let mut ancestry = Vec::new();
         for used in edges {
             budget.check()?;
             let pieces = body
@@ -352,6 +460,9 @@ fn cap_region(body: &Body, loops: &[Loop], basis: &Plane, count: &mut usize, bud
                     PlanarPiece::Seg(segment) => cap_segment(segment, &mut segs, count)?,
                     PlanarPiece::Spline(spline) => cap_spline(spline, &mut segs, count, budget)?,
                 }
+            }
+            if track_edges {
+                ancestry.resize(segs.len(), used.edge as usize);
             }
             if !used.forward {
                 let along = segs.get_mut(start..).ok_or_else(|| Error::Geometry("cap edge traversal range unavailable".into()))?;
@@ -370,6 +481,9 @@ fn cap_region(body: &Body, loops: &[Loop], basis: &Plane, count: &mut usize, bud
             return Err(Error::Geometry("cap boundary has non-finite or degenerate area".into()));
         }
         rings.push(ring);
+        if track_edges {
+            ring_edges.push(ancestry);
+        }
     }
     // Face loops are not ordered outer-first. The outer encloses all the others, hence has
     // the largest absolute area; reversing the view does not change that classification.
@@ -380,10 +494,25 @@ fn cap_region(body: &Body, loops: &[Loop], basis: &Plane, count: &mut usize, bud
         .map(|(index, _)| index)
         .ok_or_else(|| Error::Geometry("cap has no loops".into()))?;
     let outer = rings.remove(outline);
+    let mut indexed = Vec::new();
+    if track_edges {
+        let mut outer_edges = ring_edges.remove(outline);
+        indexed.reserve(rings.len() + 1);
+        if !outer.is_ccw() {
+            outer_edges.reverse();
+        }
+        indexed.push(outer_edges);
+        for (ring, mut edges) in rings.iter().zip(ring_edges) {
+            if ring.is_ccw() {
+                edges.reverse();
+            }
+            indexed.push(edges);
+        }
+    }
     if rings.iter().any(|ring| ring.is_ccw() == outer.is_ccw()) {
         return Err(Error::Geometry("cap topology has inconsistent outer/hole loop orientations".into()));
     }
-    Ok(Region2 { outer: outer.ccw(), holes: rings.into_iter().map(|ring| ring.ccw().reversed()).collect() })
+    Ok((Region2 { outer: outer.ccw(), holes: rings.into_iter().map(|ring| ring.ccw().reversed()).collect() }, indexed))
 }
 
 #[cfg(test)]

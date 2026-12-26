@@ -16,27 +16,49 @@ use super::standards::{self, Drafting};
 use crate::cmd::{CommandSpec, bad};
 use crate::{Result, Session};
 
+#[path = "profile_lines.rs"]
+mod lines;
+#[path = "profile_text.rs"]
+mod text;
 const NAME: &str = "GOST";
 const DEFAULT_FONT: &str = cadcraft_fonts::GOST_FONT;
 // Practical annotation bounds, not a GOST restriction. Keep products with paper
 // sizes finite and useful, and reject hostile/underflowing scales before any edit.
 const MIN_SCALE: f64 = 1e-6;
 const MAX_SCALE: f64 = 1e6;
-const LAYERS: &[(&str, &str, bool)] = &[
-    ("GOST-OUTLINE", "Continuous", true),
-    ("GOST-THIN", "Continuous", false),
-    ("GOST-HIDDEN", "GOST-HIDDEN", false),
-    ("GOST-CENTER", "GOST-CENTER", false),
-    ("GOST-HATCH", "Continuous", false),
-    ("GOST-TEXT", "Continuous", false),
-    ("GOST-DIM", "Continuous", false),
-    ("GOST-FRAME", "Continuous", true),
-    ("GOST-SECTION", "Continuous", true),
+#[derive(Clone, Copy)]
+enum LayerWidth {
+    Outline,
+    Thin,
+    Treatment,
+}
+impl LayerWidth {
+    fn mm100(self, policy: &Drafting) -> u16 {
+        match self {
+            Self::Outline => policy.outline_width_mm100,
+            Self::Thin => u16::from(policy.thin_width_mm100),
+            // Table 1 row 6: s/2…2s/3. Round upward in hundredths of mm.
+            Self::Treatment => policy.outline_width_mm100.div_ceil(2),
+        }
+    }
+}
+const LAYERS: &[(&str, &str, LayerWidth)] = &[
+    ("GOST-OUTLINE", "Continuous", LayerWidth::Outline),
+    ("GOST-THIN", "Continuous", LayerWidth::Thin),
+    ("GOST-HIDDEN", "GOST-HIDDEN", LayerWidth::Thin),
+    ("GOST-CENTER", "GOST-CENTER", LayerWidth::Thin),
+    ("GOST-HATCH", "Continuous", LayerWidth::Thin),
+    ("GOST-TEXT", "Continuous", LayerWidth::Thin),
+    ("GOST-DIM", "Continuous", LayerWidth::Thin),
+    ("GOST-FRAME", "Continuous", LayerWidth::Outline),
+    ("GOST-SECTION", "Continuous", LayerWidth::Outline),
+    ("GOST-TREATMENT", "GOST-TREATMENT", LayerWidth::Treatment),
 ];
 const LINETYPES: &[(&str, &str, &[f64])] = &[
     ("GOST-HIDDEN", "ESKD hidden: 4 mm dash, 2 mm gap", &[4.0, -2.0]),
     ("GOST-CENTER", "ESKD centre: 15/3/1/3 mm", &[15.0, -3.0, 1.0, -3.0]),
     ("GOST-PHANTOM", "ESKD thin double-chain: 15/3/1/3/1/3 mm", &[15.0, -3.0, 1.0, -3.0, 1.0, -3.0]),
+    ("GOST-TREATMENT", "ESKD treatment chain: 5/3.5/point/3.5 mm", &[5.0, -3.5, 0.0, -3.5]),
 ];
 
 pub(super) fn specs() -> Vec<CommandSpec> {
@@ -48,7 +70,28 @@ pub(super) fn specs() -> Vec<CommandSpec> {
             .menu(&["Format", "GOST", "GOST Drawing Check"])
             .params("{} → limited measurable preset findings and mandatory manual/unverified checks; not a certificate of compliance")
             .noundo(),
+        CommandSpec::new("gost.check.export", "Export GOST Check Report", export_check)
+            .params("{path:string} → fresh JSON report, including manual checks and scope limits; does not certify compliance")
+            .noundo(),
     ]
+}
+
+fn export_check(s: &mut Session, p: &Value) -> Result<Value> {
+    let path = p
+        .get("path")
+        .and_then(Value::as_str)
+        .filter(|s| !s.trim().is_empty() && s.len() <= 4096 && !s.contains('\0'))
+        .ok_or_else(|| bad("gost.check.export", "nonempty output path required"))?;
+    let report = run_check(s, &json!({}))?;
+    let bytes = serde_json::to_vec_pretty(&report).map_err(|e| bad("gost.check.export", e.to_string()))?;
+    #[cfg(not(target_arch = "wasm32"))]
+    crate::atomic_write::write_atomic(std::path::Path::new(path), &bytes).map_err(|e| bad("gost.check.export", format!("{path}: {e}")))?;
+    #[cfg(target_arch = "wasm32")]
+    {
+        let deliver = crate::cmd::file::deliver().ok_or_else(|| bad("gost.check.export", "file delivery unavailable"))?;
+        deliver(path, "application/json", &bytes).map_err(|e| bad("gost.check.export", e))?;
+    }
+    Ok(json!({"path":path,"bytes":bytes.len(),"report":report}))
 }
 
 const MAX_FINDINGS: usize = 2000;
@@ -105,6 +148,7 @@ fn dimension_style(scale: f64, policy: &Drafting) -> DimStyle {
         text_style: NAME.into(),
         center_mark: 0.0,
         zero_suppression: 8,
+        suppress_zero_tolerances: true,
         baseline_spacing: policy.baseline_spacing_mm,
         decimal_separator: ",".into(),
         dim_linetype: "Continuous".into(),
@@ -151,7 +195,7 @@ pub(super) fn configure(d: &mut Drawing, font: &str, scale: f64, model_preset: b
         d.linetypes.push(Linetype::continuous());
     }
     for &(name, linetype, thick) in LAYERS {
-        let width = if thick { policy.outline_width_mm100 } else { u16::from(policy.thin_width_mm100) };
+        let width = thick.mm100(policy);
         let expected = || Layer { name: name.into(), linetype: linetype.into(), lineweight: Lineweight::Mm100(width), ..Layer::default() };
         if let Some(record) = d.layer_mut(name) {
             if model_preset {
@@ -508,7 +552,7 @@ fn run_check(s: &mut Session, _p: &Value) -> Result<Value> {
         );
     }
     for &(name, linetype, thick) in LAYERS {
-        let width = if thick { policy.outline_width_mm100 } else { u16::from(policy.thin_width_mm100) };
+        let width = thick.mm100(policy);
         if let Some(layer) = d.layer(name)
             && (layer.color != Color::Index(7)
                 || layer.linetype != linetype
@@ -554,6 +598,7 @@ fn run_check(s: &mut Session, _p: &Value) -> Result<Value> {
             truncated = true;
             break;
         }
+        lines::check_override(d, entity, policy, &mut findings);
         let EntityKind::Dimension(dim) = &entity.kind else { continue };
         dimensions += 1;
         let location = format!("dimension:{}", entity.handle.hex());
@@ -623,6 +668,8 @@ fn run_check(s: &mut Session, _p: &Value) -> Result<Value> {
             );
         }
     }
+    truncated |= lines::inspect(d, policy, &mut findings);
+    truncated |= text::inspect(d, &mut findings);
     let (geometry, geometry_incomplete) = crate::extensions::norms::inspect(d);
     let room = MAX_FINDINGS.saturating_sub(findings.len());
     truncated |= geometry_incomplete || geometry.len() > room;
@@ -637,7 +684,7 @@ fn run_check(s: &mut Session, _p: &Value) -> Result<Value> {
         "automaticChecksPassed": profile_present && errors == 0 && warnings == 0 && !truncated,
         "errors": errors, "warnings": warnings, "findings": findings,
         "dimensionsInspected": dimensions, "gostSheetsInspected": sheets, "findingsTruncated": truncated,
-        "scope": "Native style tables, units, dimension settings, native GOST sheets and bounded planar overlap/intersection/spacing checks; not semantic compliance or certification.",
+        "scope": "Native style tables, units, dimension settings, native GOST sheets, bounded block curve property inheritance, plot-table stroke override risks and bounded planar overlap/intersection/spacing checks; not semantic compliance or certification.",
         "manualChecks": [
             {"code": "font.conformance", "status": "unverified", "message": font_warning(font)},
             {"code": "dimensions.sufficiency", "status": "manual", "message": "Verify sufficient/nonredundant dimensions, tolerances, fits, datum choices, actual measured geometry and dimension placement (including first-line clearance and actual >=7 mm parallel-line spacing). Review any justified deviations from preset sizes."},
@@ -669,6 +716,7 @@ fn check_sheets(d: &Drawing, findings: &mut Vec<Value>) -> (usize, bool) {
             continue;
         }
         sheets += 1;
+        lines::check_plot(d, layout, findings);
         let page = &layout.page;
         let location = format!("layout:{}", layout.name);
         if !page.paper_mm || page.scale_to_fit || page.scale != 1.0 || !page.plot_area.eq_ignore_ascii_case("layout") || !page.lineweights {
@@ -766,9 +814,13 @@ fn check_sheets(d: &Drawing, findings: &mut Vec<Value>) -> (usize, bool) {
                 );
             }
             let first_form = block.description.starts_with("GOST R 2.104-2023 form 1,");
-            for tag in ["DESIGNATION", "SHEET", "DESIGNATION_TOP", "FORMAT"]
+            let text_form = block.description.starts_with("GOST R 2.104-2023 form 2,");
+            for tag in ["DESIGNATION", "SHEET", "FORMAT"]
                 .into_iter()
-                .chain(["TITLE", "SCALE", "SHEETS", "ORG"].into_iter().filter(|_| first_form))
+                .chain(["DESIGNATION_TOP"].into_iter().filter(|_| !text_form))
+                .chain(["TITLE", "SHEETS", "ORG"].into_iter().filter(|_| first_form || text_form))
+                .chain(["SCALE"].into_iter().filter(|_| first_form))
+                .chain(["VERSION"].into_iter().filter(|_| text_form))
             {
                 let attribute = insert.attribs.iter().find(|attribute| attribute.tag.eq_ignore_ascii_case(tag));
                 let definition = block

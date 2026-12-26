@@ -277,6 +277,10 @@ pub(super) fn tables(tags: &[Tag], d: &mut Drawing, rx: &mut Rx) {
                 fields.extend(crate::dxf_ext::read_newer_dimvars(&tg, &rx.styles, &rx.brs, &rx.ltypes));
                 let mut st = DimStyle { name: name.clone(), annotative: annotative(&tg), ..DimStyle::default() };
                 st.apply_fields(&fields);
+                st.suppress_zero_tolerances =
+                    crate::dxf_ext::xdata_list(crate::dxf_ext::xdata(&tg, crate::dxf_ext::APP), crate::dxf_ext::SUPPRESS_ZERO_TOLERANCES)
+                        .first()
+                        .is_some_and(|tag| tag.code == 1070 && tag.i64() == 1);
                 match d.dim_styles.iter_mut().find(|s| s.name.eq_ignore_ascii_case(&name)) {
                     Some(x) => *x = st,
                     None => d.dim_styles.push(st),
